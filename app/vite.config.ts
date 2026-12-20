@@ -21,7 +21,7 @@ export default defineConfig({
       workbox: {
         runtimeCaching: [
           { urlPattern: /\/library\/.*/i, handler: "CacheFirst", options: { cacheName: "studio-library", expiration: { maxEntries: 200 } } },
-          { urlPattern: /\/api\/.*/i, handler: "NetworkFirst", options: { cacheName: "studio-api", networkTimeoutSeconds: 4 } },
+          { urlPattern: /\/api\/.*/i, handler: "NetworkOnly" },
         ],
       },
     }),
