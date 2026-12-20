@@ -10,23 +10,19 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "d3-hierarchy": "latest",
-    "d3-zoom": "latest",
-    "marked": "latest",
-    "pdfjs-dist": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "vite-plugin-pwa": "latest"
+    "marked": "18.3.0",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite-plugin-pwa": "2.0.0"
   },
   "devDependencies": {
-    "@types/d3-hierarchy": "latest",
-    "@types/d3-zoom": "latest",
-    "@types/react": "latest",
-    "@types/react-dom": "latest",
-    "@vitejs/plugin-react": "latest",
-    "jsdom": "latest",
-    "typescript": "latest",
-    "vite": "latest",
-    "vitest": "latest"
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
   }
 }

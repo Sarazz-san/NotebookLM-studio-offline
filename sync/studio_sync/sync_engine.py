@@ -139,7 +139,7 @@ class SyncEngine:
         self.manifest_path = library / "manifest.json"
 
     def sync(self, notebook_id: str | None = None, artifact_type: str | None = None,
-             artifact_ids: set[str] | None = None) -> int:
+             artifact_ids: set[str] | None = None, progress: Any = None) -> int:
         manifest = load_manifest(self.manifest_path)
         notebooks = list(self.source.list_notebooks())
         if notebook_id:
@@ -170,14 +170,20 @@ class SyncEngine:
                             remember(_refresh_file_records(self.library, old) if not self.dry_run else old)
                             self.stats.skipped += 1
                             LOG.info("ignoré: %s (%s)", artifact.id, artifact.type)
+                            if progress:
+                                progress(self.stats)
                             continue
                         remember(self._download_with_retry(notebook, artifact))
                         self.stats.downloaded += 1
+                        if progress:
+                            progress(self.stats)
                     except Exception as exc:
                         self.stats.failures.append((artifact.id, artifact.type, str(exc)))
                         LOG.error("échec: %s (%s): %s", artifact.id, artifact.type, exc)
                         if old and _manifest_files_intact(self.library, old):
                             remember(_refresh_file_records(self.library, old) if not self.dry_run else old)
+                        if progress:
+                            progress(self.stats)
             except Exception:
                 self.stats.failures.append((notebook.id, "listing", "échec de lecture des artefacts"))
                 LOG.error("échec de lecture des artefacts du notebook %s", notebook.id)

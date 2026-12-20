@@ -1,93 +1,46 @@
-﻿# NotebookLM Studio Offline â€” synchronisation
+﻿# NotebookLM Studio Offline — synchronisation
 
-## Installation Windows depuis zÃ©ro
+## Installation
 
-Installez Python 3.11, puis ouvrez PowerShell dans la racine du projet.
-Installez ensuite `uv` (la commande officielle fonctionne sans privilÃ¨ges
-administrateur) :
+Python 3.11 ou plus est requis. Depuis la racine du projet :
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-Fermez et rouvrez PowerShell pour recharger le `PATH`, puis :
-
-```powershell
-cd sync
-uv sync --extra dev
-uv sync --extra browser
-uv run playwright install chromium
-uv run studio-sync --help
-```
-
-### Installation avec pip
-
-Depuis la racine du projet, crÃ©ez un environnement virtuel propre puis
-installez le package en mode editable :
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e .\sync
-python -m pip install -e ".\sync[browser]"
-playwright install chromium
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e "./sync[dev,server,browser]"
 studio-sync --help
 ```
 
-Lâ€™environnement doit utiliser Python 3.11, conformÃ©ment Ã  la contrainte du
-projet (`>=3.11`).
+Sous Windows, les mêmes commandes passent par `py -3.11 -m venv .venv` et `.venv\Scripts\Activate.ps1`.
+
+`uv` reste utilisable :
+
+```bash
+cd sync
+uv sync --extra dev --extra server --extra browser
+uv run studio-sync --help
+```
 
 ## Authentification
 
-La connexion se lance directement depuis le bouton « Se connecter à NotebookLM »
-de l'interface. L'application ouvre le navigateur système installé (Edge sous
-Windows, Chrome ailleurs) et ne télécharge pas Chromium bundled. Installez
-l'extra navigateur avec `python -m pip install -e ".\sync[browser]"`.
-Le navigateur peut être choisi avec `STUDIO_SYNC_LOGIN_BROWSER` (`msedge`,
-`chrome`, `firefox` ou `brave`).
-Le bouton « Se déconnecter » supprime ensuite la session locale persistée.
+La connexion se lance depuis le bouton « Se connecter à NotebookLM ». L’application ouvre Chrome, Chromium ou Edge. Le navigateur se choisit avec `STUDIO_SYNC_LOGIN_BROWSER` (`chrome`, `chromium` ou `msedge`).
 
-Sans configuration, `notebooklm-py` utilise le profil natif
-`~/.notebooklm/profiles/default/storage_state.json`. Pour utiliser un fichier
-personnalisÃ©, dÃ©finissez `STUDIO_SYNC_SESSION` ; un chemin relatif est rÃ©solu
-depuis la racine du projet et est transmis Ã  `login` et au client.
+Sans configuration, `notebooklm-py` utilise `~/.notebooklm/profiles/default/storage_state.json`. `STUDIO_SYNC_SESSION` accepte un autre fichier ; un chemin relatif part de la racine du projet. `STUDIO_SYNC_PROFILE` remplace le profil `default`.
 
-Le profil utilisé est explicitement default afin que login, le serveur et les téléchargements lisent tous la même session. Il peut être remplacé avec STUDIO_SYNC_PROFILE. Le client garde la session active avec le keepalive natif de 
-otebooklm-py (600 secondes) et persiste les cookies renouvelés dans le profil.
+« Se déconnecter » supprime la session locale.
 
 ## Utilisation
 
-```powershell
-uv run studio-sync list
-uv run studio-sync sync
-uv run studio-sync sync --notebook NOTEBOOK_ID --type report
-uv run studio-sync sync --dry-run --verbose
-uv run studio-sync sync --force
-uv run studio-sync serve --port 8765
+```bash
+studio-sync list
+studio-sync sync --dry-run --verbose
+studio-sync serve --port 8765
 ```
 
-## Serveur local pour l'interface
+Le téléchargement se fait depuis l’interface. `studio-sync sync` sans `--dry-run` refuse d’écrire, pour laisser la sélection à l’écran.
 
-Le serveur utilise FastAPI et Uvicorn. Il Ã©coute exclusivement sur
-`127.0.0.1`; le proxy Vite de l'application appelle donc le serveur sans
-CORS ouvert. Installez les dÃ©pendances avec `uv sync --extra server` ou
-`python -m pip install -e ".\\sync[server]"`, puis lancez :
+Le serveur écoute uniquement sur `127.0.0.1`. Les listes distantes sont mises en cache cinq minutes. Si la session manque, `/api/notebooks` et la liste d’artefacts répondent depuis `library/manifest.json`.
 
-```powershell
-studio-sync serve
-```
+Les téléchargements passent par `POST /api/artifacts/download`. L’audio et la vidéo exigent `confirm_heavy=true`. Les fichiers sont servis sous `/library/`, sans traversée de chemin.
 
-Les listes sont mises en cache cinq minutes. Les tÃ©lÃ©chargements sont
-dÃ©clenchÃ©s uniquement par `POST /api/artifacts/download`; audio et vidÃ©o
-exigent `confirm_heavy=true`. Les fichiers sont servis en lecture seule sous
-`/library/`, avec protection contre la traversÃ©e de chemin.
-
-`--dry-run` parcourt les notebooks et artefacts sans Ã©crire de fichier.
-AprÃ¨s une premiÃ¨re synchronisation, un artefact dont `source_updated_at` est
-absent reste rÃ©utilisÃ© si tous ses fichiers du manifeste existent et ont le
-bon SHA-256. `--force` ignore cette optimisation et retÃ©lÃ©charge tout.
-
-La bibliothÃ¨que est `../library` quand la commande est lancÃ©e depuis `sync`
-et peut Ãªtre remplacÃ©e avec `--library` ou `STUDIO_SYNC_LIBRARY`.
-
+La bibliothèque par défaut est `library/` à la racine. `--library` ou `STUDIO_SYNC_LIBRARY` la remplace.

@@ -1,9 +1,23 @@
-.auth-panel { position: fixed; z-index: 10; top: 18px; right: 18px; display: flex; align-items: center; gap: 10px; }
+.auth-panel { display: flex; align-items: center; gap: 10px; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.markdown-viewer { max-height: 540px; overflow: auto; padding: 4px 2px 12px; color: #d5deef; line-height: 1.6; }
+.markdown-viewer h1, .markdown-viewer h2, .markdown-viewer h3 { line-height: 1.2; font-weight: 500; }
+.markdown-viewer a { color: #b6c6ff; }
+.markdown-viewer code, .markdown-viewer pre { font-family: ui-monospace, monospace; background: #080b12; border-radius: 8px; }
+.markdown-viewer pre { padding: 12px; overflow: auto; }
+.pdf-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.pdf-pager button, .quiz > button { border: 1px solid #29344a; border-radius: 999px; color: #dce5f8; background: rgba(17, 23, 36, .9); padding: 8px 12px; }
+.quiz label.correct { color: #9ce0c0; }
+.quiz label.wrong { color: #ffb4c0; }
+.quiz-score { color: #d8e1ff; }
+.flashcard { width: 100%; min-height: 180px; display: grid; align-content: center; gap: 12px; text-align: left; border: 1px solid #263149; border-radius: 14px; padding: 18px; color: inherit; background: #0b101a; }
+.flashcard strong { font-size: 20px; font-weight: 500; }
 .auth-error { max-width: 280px; color: #ffd9df; font-size: 12px; }
 :root { font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #f2f5fb; background: #080b12; color-scheme: dark; font-synthesis: none; }
 * { box-sizing: border-box; } body { margin: 0; min-width: 320px; min-height: 100vh; background: radial-gradient(circle at 8% -10%, #27375c 0, transparent 34rem), #080b12; } button, input { font: inherit; } button { cursor: pointer; }
 main { width: min(1220px, 100%); margin: auto; padding: 28px clamp(16px, 4vw, 52px) 80px; } .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .brand { display: flex; align-items: center; gap: 12px; } .brand-mark { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 13px; color: #0b1018; background: #b8c8ff; font-size: 22px; } .brand strong { display: block; font-size: 16px; letter-spacing: -.02em; } .eyebrow { display: block; color: #8c9bb4; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
 .refresh, .actions button, .viewer-head button { border: 1px solid #29344a; border-radius: 999px; color: #dce5f8; background: rgba(17, 23, 36, .9); padding: 10px 14px; } .refresh span { color: #aebfff; margin-right: 5px; } button:hover:not(:disabled) { border-color: #8fa6e9; transform: translateY(-1px); } button:disabled { cursor: not-allowed; opacity: .42; }
+.actions .primary:disabled { color: #dce5f8; border-color: #29344a; background: rgba(17, 23, 36, .9); }
 .hero { padding: clamp(64px, 13vw, 150px) 0 48px; max-width: 780px; } .hero h1, .notebook-head h1 { margin: 12px 0; font-size: clamp(38px, 7vw, 78px); line-height: .96; letter-spacing: -.075em; font-weight: 500; } .hero p, .notebook-head p { max-width: 550px; color: #aab6ca; line-height: 1.6; font-size: 16px; }
 .toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; } .search { display: flex; align-items: center; gap: 10px; width: min(100%, 440px); border: 1px solid #273247; border-radius: 13px; padding: 0 14px; background: #111722; color: #8c9bb4; } .search input { width: 100%; padding: 13px 0; color: #eff4ff; border: 0; outline: 0; background: transparent; } .result-count { color: #78859a; font-size: 13px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 13px; } .card { min-height: 230px; padding: 21px; text-align: left; border: 1px solid #222d40; border-radius: 19px; color: inherit; background: linear-gradient(145deg, rgba(24, 35, 58, .9), rgba(14, 19, 30, .95)); transition: .2s ease; } .card:hover { border-color: #687fb5; box-shadow: 0 18px 45px rgba(0, 0, 0, .24); } .card-top, .card-foot { display: flex; align-items: center; justify-content: space-between; } .card-icon { color: #b4c5ff; font-size: 22px; } .arrow { color: #7788aa; font-size: 20px; } .card h2 { margin: 34px 0 10px; font-size: 19px; line-height: 1.2; font-weight: 500; } .card p { min-height: 36px; margin: 0; color: #8694aa; font-size: 12px; line-height: 1.5; } .card-foot { justify-content: flex-start; gap: 8px; margin-top: 24px; color: #8997ac; font-size: 12px; } .card-foot strong { color: #d8e1ff; font-size: 18px; font-weight: 500; }

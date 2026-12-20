@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install sync
+        run: python -m pip install -e "./sync[dev,server]"
+      - name: Test sync
+        run: python -m pytest
+        working-directory: sync
+      - name: Install app
+        run: npm ci
+        working-directory: app
+      - name: Test and build app
+        run: npm test && npm run build
+        working-directory: app

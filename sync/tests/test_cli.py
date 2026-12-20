@@ -12,6 +12,14 @@ def test_browser_extra_declares_notebooklm_browser():
     assert "notebooklm-py[browser]" in config["project"]["optional-dependencies"]["browser"]
 
 
+def test_login_rejects_unsupported_browser(monkeypatch):
+    monkeypatch.setenv("STUDIO_SYNC_LOGIN_BROWSER", "firefox")
+    with pytest.raises(RuntimeError) as error:
+        NotebookLMPyAdapter(Path("session")).login()
+    assert "firefox" in str(error.value)
+    assert "msedge" in str(error.value)
+
+
 def test_login_error_is_clear_and_non_traceback(monkeypatch, capsys):
     def fail(*args, **kwargs):
         raise subprocess.CalledProcessError(1, args[0])

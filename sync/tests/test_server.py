@@ -1,3 +1,4 @@
+import json
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ def test_server_lists_artifacts_and_manifest(tmp_path):
     client = TestClient(create_app(source, tmp_path, delay=0))
     response = client.get("/api/notebooks")
     assert response.status_code == 200
+    assert response.headers["X-Studio-Catalog"] == "remote"
     assert response.json()[0]["counts"] == {"report": 1}
     response = client.get(f"/api/notebooks/{source.notebook.id}/artifacts")
     assert response.json()[0]["state"] == "remote"
@@ -42,10 +44,55 @@ def test_download_keeps_artifacts_from_other_notebooks(tmp_path):
             time.sleep(0.02)
             job = client.get(f"/api/jobs/{job_id}").json()
         assert job["state"] == "completed"
+        assert job["downloaded"] == 1
     manifest = client.get("/api/manifest").json()
     assert [item["id"] for item in manifest["artifacts"]] == ["a-1", "a-2"]
     listed = client.get("/api/notebooks/nb-2/artifacts").json()
     assert listed[0]["state"] == "downloaded"
+
+
+def test_local_library_is_readable_without_session(tmp_path):
+    report = tmp_path / "Cours-nb1" / "report" / "notes.md"
+    report.parent.mkdir(parents=True)
+    report.write_text("# Notes\n", encoding="utf-8")
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "schema_version": 1,
+        "synced_at": "2026-12-20T00:00:00+00:00",
+        "notebooks": [{"id": "nb-1", "title": "Cours", "dir": "Cours-nb1"}],
+        "artifacts": [{
+            "id": "a-1", "notebook_id": "nb-1", "type": "report", "title": "Notes",
+            "created_at": None, "source_updated_at": "v1",
+            "files": [{"path": "Cours-nb1/report/notes.md", "format": "text/markdown", "size": 8, "sha256": "abc"}],
+        }],
+    }), encoding="utf-8")
+
+    class Offline(FakeAdapter):
+        def list_notebooks(self):
+            raise RuntimeError("SESSION_EXPIRED")
+
+    client = TestClient(create_app(Offline(), tmp_path, delay=0))
+    notebooks = client.get("/api/notebooks")
+    assert notebooks.status_code == 200
+    assert notebooks.headers["X-Studio-Catalog"] == "local"
+    assert notebooks.json()[0]["title"] == "Cours"
+    assert notebooks.json()[0]["downloaded"] == 1
+    artifacts = client.get("/api/notebooks/nb-1/artifacts")
+    assert artifacts.json()[0]["state"] == "downloaded"
+    assert client.get("/library/Cours-nb1/report/notes.md").text == "# Notes\n"
+    denied = client.post("/api/artifacts/download", json={"notebook_id": "nb-1", "artifact_ids": ["a-1"]})
+    assert denied.status_code == 503
+    assert denied.json()["detail"] == "SESSION_EXPIRED"
+
+
+def test_provider_error_is_not_reported_as_expired_session(tmp_path):
+    class Broken(FakeAdapter):
+        def list_notebooks(self):
+            raise OSError("network down")
+
+    client = TestClient(create_app(Broken(), tmp_path, delay=0))
+    response = client.get("/api/notebooks")
+    assert response.status_code == 502
+    assert "SESSION_EXPIRED" not in response.text
 
 
 def test_server_requires_confirmation_for_heavy_artifacts(tmp_path):

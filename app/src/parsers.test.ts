@@ -1,7 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { parseCsv, parseFlashcards, parseMindMap, parseQuiz } from "./parsers";
-describe("parseurs tolérants", () => {
-  it("parse CSV", () => expect(parseCsv("a,b\n1,2")).toEqual([["a", "b"], ["1", "2"]]));
-  it("parse quiz et flashcards", () => { expect(parseQuiz([{ question: "Q", options: ["A"] }])[0].question).toBe("Q"); expect(parseFlashcards([{ front: "A", back: "B" }])[0].back).toBe("B"); });
-  it("parse mind map", () => expect(parseMindMap({ title: "Root", children: [{ name: "Child" }] })?.children?.[0].name).toBe("Child"));
+import { renderMarkdown } from "./markdown";
+
+describe("parseurs", () => {
+  it("parse un CSV avec virgules citées", () => {
+    expect(parseCsv('nom,note\n"Ada, L.",12')).toEqual([["nom", "note"], ["Ada, L.", "12"]]);
+  });
+
+  it("parse les formes tableau déjà connues", () => {
+    expect(parseQuiz([{ question: "Q", options: ["A"] }])[0].question).toBe("Q");
+    expect(parseFlashcards([{ front: "A", back: "B" }])[0].back).toBe("B");
+  });
+
+  it("parse le JSON produit par notebooklm-py", () => {
+    const quiz = parseQuiz({
+      title: "Quiz",
+      questions: [{ question: "Capitale ?", answerOptions: [{ text: "Paris", isCorrect: true }, { text: "Lyon", isCorrect: false }], hint: "France" }],
+    });
+    expect(quiz).toEqual([{ question: "Capitale ?", options: ["Paris", "Lyon"], answer: "Paris", hint: "France" }]);
+    expect(parseFlashcards({ title: "Cartes", cards: [{ front: "Recto", back: "Verso" }] })).toEqual([{ front: "Recto", back: "Verso" }]);
+  });
+
+  it("parse une mind map name/children", () => {
+    expect(parseMindMap({ title: "Root", children: [{ name: "Child" }] })?.children?.[0].name).toBe("Child");
+  });
+
+  it("rend le markdown et retire le HTML actif", () => {
+    const html = renderMarkdown("# Titre\n\n<script>alert(1)</script>\n\n**gras**");
+    expect(html).toContain("<h1>Titre</h1>");
+    expect(html).toContain("<strong>gras</strong>");
+    expect(html).not.toContain("script");
+  });
 });
