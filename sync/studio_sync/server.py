@@ -133,6 +133,10 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
                 counts[kind] = counts.get(kind, 0) + 1
             result.append({"id": notebook.id, "title": notebook.title, "counts": counts,
                            "downloaded": sum(1 for item in items if item.id in downloaded)})
+        seen = {item["id"] for item in result}
+        for local in _local_notebooks(library):
+            if local["id"] not in seen:
+                result.append(local)
         return result
 
     @app.get("/api/notebooks/{notebook_id}/artifacts")
@@ -152,6 +156,7 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
             local = _local_artifacts(library, notebook_id)
             if local is None:
                 raise HTTPException(404, "Notebook introuvable")
+            response.headers["X-Studio-Catalog"] = "local"
             return local
         manifest = {a["id"]: a for a in load_manifest(library / "manifest.json").get("artifacts", [])}
         result = []
@@ -163,6 +168,10 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
                            "size": sum(f.get("size", 0) for f in saved.get("files", [])) if downloaded and saved else (sum(f.size for f in item.files) if item.files else None),
                            "files": saved.get("files", []) if downloaded and saved else [],
                            "state": "downloaded" if downloaded else "remote"})
+        seen = {item["id"] for item in result}
+        for local in _local_artifacts(library, notebook_id) or []:
+            if local["id"] not in seen and local["state"] == "downloaded":
+                result.append(local)
         return result
 
     @app.post("/api/artifacts/download", status_code=202)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type CatalogSource } from "./api";
-import { icons, labels } from "./labels";
+import { formatSize, icons, labels } from "./labels";
 import type { Artifact, Notebook } from "./types";
 import { Viewer } from "./viewers";
 
@@ -78,7 +78,12 @@ export function App() {
   useEffect(() => {
     void api.authStatus().then((result) => setAuthenticated(result.authenticated)).catch(() => setAuthenticated(false));
     void load();
-    return () => { if (poll.current) window.clearInterval(poll.current); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setActive(null); };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (poll.current) window.clearInterval(poll.current);
+    };
   }, []);
 
   const open = async (notebook: Notebook) => {
@@ -107,17 +112,24 @@ export function App() {
       setJob({ downloaded: 0, total: ids.length });
       if (poll.current) window.clearInterval(poll.current);
       poll.current = window.setInterval(async () => {
-        const state = await api.job(response.job_id);
-        setJob({ downloaded: state.downloaded, total: state.total });
-        if (state.state === "completed" || state.state === "failed") {
+        try {
+          const state = await api.job(response.job_id);
+          setJob({ downloaded: state.downloaded, total: state.total });
+          if (state.state === "completed" || state.state === "failed") {
+            if (poll.current) window.clearInterval(poll.current);
+            poll.current = null;
+            setJob(null);
+            await open(selected);
+            if (state.failures.length) {
+              const cause = state.failures[0]?.cause;
+              setError(`${state.failures.length} téléchargement(s) en échec.${cause ? ` ${cause}` : ""}`);
+            }
+          }
+        } catch (reason) {
           if (poll.current) window.clearInterval(poll.current);
           poll.current = null;
           setJob(null);
-          await open(selected);
-          if (state.failures.length) {
-            const cause = state.failures[0]?.cause;
-            setError(`${state.failures.length} téléchargement(s) en échec.${cause ? ` ${cause}` : ""}`);
-          }
+          setError(messageFor(reason));
         }
       }, 500);
     } catch (reason) {
@@ -187,15 +199,15 @@ export function App() {
                 <div className="group" key={type}>
                   <div className="group-title"><span>{icons[type] ?? "•"}</span><h2>{labels[type] ?? type}</h2><small>{items?.length ?? 0}</small></div>
                   {items?.map((artifact) => (
-                    <label className={`artifact ${artifact.state}`} key={artifact.id}>
-                      <input type="checkbox" checked={checked.includes(artifact.id)} onChange={(event) => setChecked(event.target.checked ? [...checked, artifact.id] : checked.filter((id) => id !== artifact.id))} disabled={!canDownload || artifact.state === "downloaded"} />
+                    <div className={`artifact ${artifact.state}`} key={artifact.id}>
+                      <input type="checkbox" aria-label={`Sélectionner ${artifact.title}`} checked={checked.includes(artifact.id)} onChange={(event) => setChecked(event.target.checked ? [...checked, artifact.id] : checked.filter((id) => id !== artifact.id))} disabled={!canDownload || artifact.state === "downloaded"} />
                       <span className="artifact-icon">{icons[artifact.type] ?? "•"}</span>
-                      <span className="artifact-copy">
+                      <button type="button" className="artifact-copy" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>
                         <b>{artifact.title}</b>
-                        <small>{artifact.state === "downloaded" ? "Disponible hors ligne" : "Sur Google"}{artifact.size ? ` · ${Math.max(1, Math.round(artifact.size / 1024))} Ko` : ""}</small>
-                      </span>
+                        <small>{artifact.state === "downloaded" ? "Disponible hors ligne" : "Sur Google"}{formatSize(artifact.size)}</small>
+                      </button>
                       <button type="button" className="open-button" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>{artifact.state === "downloaded" ? "Ouvrir" : "À télécharger"}</button>
-                    </label>
+                    </div>
                   ))}
                 </div>
               ))}

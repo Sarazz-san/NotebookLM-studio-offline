@@ -84,6 +84,28 @@ def test_local_library_is_readable_without_session(tmp_path):
     assert denied.json()["detail"] == "SESSION_EXPIRED"
 
 
+def test_remote_catalog_keeps_local_notebooks_missing_from_google(tmp_path):
+    report = tmp_path / "Archive-nb9" / "report" / "old.md"
+    report.parent.mkdir(parents=True)
+    report.write_text("archive", encoding="utf-8")
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "schema_version": 1,
+        "notebooks": [{"id": "nb-9", "title": "Archive", "dir": "Archive-nb9"}],
+        "artifacts": [{
+            "id": "old-1", "notebook_id": "nb-9", "type": "report", "title": "Ancien rapport",
+            "files": [{"path": "Archive-nb9/report/old.md", "format": "text/markdown", "size": 7, "sha256": "x"}],
+        }],
+    }), encoding="utf-8")
+    client = TestClient(create_app(FakeAdapter(), tmp_path, delay=0))
+    notebooks = client.get("/api/notebooks").json()
+    assert {item["id"] for item in notebooks} == {"nb-123", "nb-9"}
+    archived = client.get("/api/notebooks/nb-9/artifacts")
+    assert archived.status_code == 200
+    assert archived.headers["X-Studio-Catalog"] == "local"
+    assert archived.json()[0]["state"] == "downloaded"
+    assert archived.json()[0]["title"] == "Ancien rapport"
+
+
 def test_provider_error_is_not_reported_as_expired_session(tmp_path):
     class Broken(FakeAdapter):
         def list_notebooks(self):
