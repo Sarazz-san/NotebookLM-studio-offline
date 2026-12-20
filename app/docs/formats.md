@@ -1,12 +1,44 @@
-# Hypothèses de formats
+# Formats lus par Studio Offline
 
-Les réponses réelles de `notebooklm-py` pour quiz, flashcards et mind maps ne
-sont pas supposées ici. Les parseurs acceptent les formes courantes suivantes :
+Les téléchargements JSON viennent de `notebooklm-py`. L’interface accepte ces formes réelles et les formes tableau plus simples.
 
-- quiz : tableau d’objets `{question|text, options, answer}` ;
-- flashcards : tableau `{front|question, back|answer}` ;
-- mind map : arbre `{name|title|label, children}`.
+## Quiz
 
-Un format inattendu produit une collection vide et l’interface doit afficher un
-message explicite. Ces hypothèses seront remplacées après téléchargement d’un
-artefact léger depuis l’interface.
+```json
+{
+  "title": "Quiz",
+  "questions": [
+    {
+      "question": "Capitale de la France ?",
+      "answerOptions": [
+        { "text": "Paris", "isCorrect": true },
+        { "text": "Lyon", "isCorrect": false }
+      ],
+      "hint": "Île-de-France"
+    }
+  ]
+}
+```
+
+Une liste `[{ "question": "…", "options": ["…"], "answer": "…" }]` reste acceptée.
+
+## Flashcards
+
+```json
+{
+  "title": "Cartes",
+  "cards": [{ "front": "Recto", "back": "Verso" }]
+}
+```
+
+## Mind map
+
+Arbre `{ "name": "Racine", "children": [ … ] }`.
+
+## Autres types
+
+- rapport : Markdown
+- tableau : CSV
+- slides : PDF, toutes les pages
+- infographie : image
+- audio et vidéo : lecteurs natifs

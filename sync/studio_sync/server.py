@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import threading
 import time
 import uuid
@@ -8,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -65,7 +64,9 @@ class ServerState:
             notebooks = list(self.source.list_notebooks())
             artifacts = {n.id: list(self.source.list_artifacts(n.id)) for n in notebooks}
         except Exception as exc:
-            raise SessionExpiredError from exc
+            if _session_expired(exc):
+                raise SessionExpiredError from exc
+            raise
         self.cache = (time.monotonic(), notebooks, artifacts)
         return notebooks, artifacts
 
@@ -109,14 +110,20 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
         return AuthStatus(authenticated=False)
 
     @app.get("/api/notebooks")
-    def notebooks(refresh: bool = False) -> list[dict[str, Any]]:
+    def notebooks(response: Response, refresh: bool = False) -> list[dict[str, Any]]:
         try:
             rows, by_notebook = state.listings(refresh)
-        except SessionExpiredError as exc:
-            raise HTTPException(503, "SESSION_EXPIRED") from exc
+        except SessionExpiredError:
+            response.headers["X-Studio-Catalog"] = "local"
+            return _local_notebooks(library)
+        except Exception as exc:
+            if _local_notebooks(library):
+                response.headers["X-Studio-Catalog"] = "local"
+                return _local_notebooks(library)
+            raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
+        response.headers["X-Studio-Catalog"] = "remote"
         manifest = load_manifest(library / "manifest.json")
-        downloaded = {a["id"] for a in manifest.get("artifacts", [])
-                      if all((library / f["path"].replace("/", "/")).is_file() for f in a.get("files", []))}
+        downloaded = {a["id"] for a in manifest.get("artifacts", []) if _files_present(library, a)}
         result = []
         for notebook in rows:
             items = by_notebook.get(notebook.id, [])
@@ -126,26 +133,45 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
                 counts[kind] = counts.get(kind, 0) + 1
             result.append({"id": notebook.id, "title": notebook.title, "counts": counts,
                            "downloaded": sum(1 for item in items if item.id in downloaded)})
+        seen = {item["id"] for item in result}
+        for local in _local_notebooks(library):
+            if local["id"] not in seen:
+                result.append(local)
         return result
 
     @app.get("/api/notebooks/{notebook_id}/artifacts")
-    def artifacts(notebook_id: str, refresh: bool = False) -> list[dict[str, Any]]:
+    def artifacts(notebook_id: str, response: Response, refresh: bool = False) -> list[dict[str, Any]]:
         try:
             notebooks_rows, by_notebook = state.listings(refresh)
-        except SessionExpiredError as exc:
-            raise HTTPException(503, "SESSION_EXPIRED") from exc
+        except Exception as exc:
+            local = _local_artifacts(library, notebook_id)
+            if local is not None:
+                response.headers["X-Studio-Catalog"] = "local"
+                return local
+            if isinstance(exc, SessionExpiredError) or _session_expired(exc):
+                raise HTTPException(503, "SESSION_EXPIRED") from exc
+            raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
+        response.headers["X-Studio-Catalog"] = "remote"
         if not any(n.id == notebook_id for n in notebooks_rows):
-            raise HTTPException(404, "Notebook introuvable")
+            local = _local_artifacts(library, notebook_id)
+            if local is None:
+                raise HTTPException(404, "Notebook introuvable")
+            response.headers["X-Studio-Catalog"] = "local"
+            return local
         manifest = {a["id"]: a for a in load_manifest(library / "manifest.json").get("artifacts", [])}
         result = []
         for item in by_notebook.get(notebook_id, []):
             saved = manifest.get(item.id)
-            downloaded = bool(saved and all((library / f["path"]).is_file() for f in saved.get("files", [])))
+            downloaded = bool(saved and _files_present(library, saved))
             result.append({"id": item.id, "type": _artifact_type(item), "title": item.title,
                            "created_at": item.created_at, "source_updated_at": item.source_updated_at,
-                           "size": sum(f.size for f in item.files) if item.files else None,
+                           "size": sum(f.get("size", 0) for f in saved.get("files", [])) if downloaded and saved else (sum(f.size for f in item.files) if item.files else None),
                            "files": saved.get("files", []) if downloaded and saved else [],
                            "state": "downloaded" if downloaded else "remote"})
+        seen = {item["id"] for item in result}
+        for local in _local_artifacts(library, notebook_id) or []:
+            if local["id"] not in seen and local["state"] == "downloaded":
+                result.append(local)
         return result
 
     @app.post("/api/artifacts/download", status_code=202)
@@ -154,6 +180,8 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
             _, by_notebook = state.listings()
         except SessionExpiredError as exc:
             raise HTTPException(503, "SESSION_EXPIRED") from exc
+        except Exception as exc:
+            raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
         items = {item.id: item for item in by_notebook.get(request.notebook_id, [])}
         selected = [items[item_id] for item_id in request.artifact_ids if item_id in items]
         if len(selected) != len(request.artifact_ids):
@@ -194,8 +222,13 @@ def _run_job(state: ServerState, job: Job) -> None:
     with job.lock:
         job.state = "running"
     engine = SyncEngine(state.source, state.library, delay=state.delay, retries=state.retries)
+
+    def progress(stats: Any) -> None:
+        with job.lock:
+            job.downloaded = stats.downloaded + stats.skipped
+
     try:
-        failures = engine.sync(notebook_id=job.notebook_id, artifact_ids=set(job.artifact_ids))
+        failures = engine.sync(notebook_id=job.notebook_id, artifact_ids=set(job.artifact_ids), progress=progress)
     except Exception as exc:
         with job.lock:
             job.failures = [{"id": job.notebook_id, "type": "job", "cause": str(exc)}]
@@ -212,3 +245,59 @@ def _run_job(state: ServerState, job: Job) -> None:
 def _artifact_type(item: Any) -> str:
     kind = getattr(item, "type", getattr(item, "kind", "unknown"))
     return str(getattr(kind, "value", kind)).replace("_", "-")
+
+
+def _session_expired(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    while current is not None:
+        if str(current) == "SESSION_EXPIRED" or type(current).__name__ == "AuthError":
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _files_present(library: Path, artifact: dict[str, Any]) -> bool:
+    files = artifact.get("files", [])
+    return bool(files) and all((library / str(item.get("path", ""))).is_file() for item in files)
+
+
+def _local_notebooks(library: Path) -> list[dict[str, Any]]:
+    manifest = load_manifest(library / "manifest.json")
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for artifact in manifest.get("artifacts", []):
+        grouped.setdefault(str(artifact.get("notebook_id", "")), []).append(artifact)
+    result = []
+    for notebook in manifest.get("notebooks", []):
+        items = grouped.get(str(notebook.get("id", "")), [])
+        counts: dict[str, int] = {}
+        downloaded = 0
+        for item in items:
+            kind = str(item.get("type", "unknown")).replace("_", "-")
+            counts[kind] = counts.get(kind, 0) + 1
+            if _files_present(library, item):
+                downloaded += 1
+        result.append({"id": notebook.get("id"), "title": notebook.get("title"), "counts": counts, "downloaded": downloaded})
+    return result
+
+
+def _local_artifacts(library: Path, notebook_id: str) -> list[dict[str, Any]] | None:
+    manifest = load_manifest(library / "manifest.json")
+    if not any(str(notebook.get("id")) == notebook_id for notebook in manifest.get("notebooks", [])):
+        return None
+    result = []
+    for item in manifest.get("artifacts", []):
+        if str(item.get("notebook_id")) != notebook_id:
+            continue
+        downloaded = _files_present(library, item)
+        files = item.get("files", []) if downloaded else []
+        result.append({
+            "id": item.get("id"),
+            "type": str(item.get("type", "unknown")).replace("_", "-"),
+            "title": item.get("title"),
+            "created_at": item.get("created_at"),
+            "source_updated_at": item.get("source_updated_at"),
+            "size": sum(int(file.get("size") or 0) for file in files) or None,
+            "files": files,
+            "state": "downloaded" if downloaded else "remote",
+        })
+    return result

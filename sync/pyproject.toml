@@ -2,7 +2,7 @@
 name = "notebooklm-studio-sync"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["notebooklm-py"]
+dependencies = ["notebooklm-py>=0.8,<0.9"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

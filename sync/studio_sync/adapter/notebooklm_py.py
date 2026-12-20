@@ -64,6 +64,11 @@ class NotebookLMPyAdapter(StudioSource):
         browser = os.environ.get("STUDIO_SYNC_LOGIN_BROWSER")
         if not browser:
             browser = "msedge" if os.name == "nt" else "chrome"
+        if browser not in {"chromium", "chrome", "msedge"}:
+            raise RuntimeError(
+                "Navigateur de connexion non pris en charge : "
+                f"{browser}. Utilisez chromium, chrome ou msedge via STUDIO_SYNC_LOGIN_BROWSER."
+            )
         command.extend(["login", "--browser", browser])
         try:
             result = subprocess.run(command, check=True, capture_output=True, text=True)
