@@ -1,0 +1,1 @@
+"""Offline NotebookLM Studio synchronizer."""
