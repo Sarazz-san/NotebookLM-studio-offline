@@ -216,7 +216,7 @@ export function App() {
                         <b>{artifact.title}</b>
                         <small>{artifact.state === "downloaded" ? "Disponible hors ligne" : "Sur Google"}{formatSize(artifact.size)}</small>
                       </button>
-                      <button type="button" className="open-button" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>{artifact.state === "downloaded" ? "Ouvrir" : "À télécharger"}</button>
+                      <button type="button" className="open-button" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>{artifact.state === "downloaded" ? "Visualiser" : "À télécharger"}</button>
                     </div>
                   ))}
                 </div>

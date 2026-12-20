@@ -139,7 +139,8 @@ class SyncEngine:
         self.manifest_path = library / "manifest.json"
 
     def sync(self, notebook_id: str | None = None, artifact_type: str | None = None,
-             artifact_ids: set[str] | None = None, progress: Any = None) -> int:
+             artifact_ids: set[str] | None = None, progress: Any = None,
+             known_artifacts: list[Artifact] | None = None) -> int:
         manifest = load_manifest(self.manifest_path)
         notebooks = list(self.source.list_notebooks())
         if notebook_id:
@@ -157,7 +158,18 @@ class SyncEngine:
 
         for notebook in notebooks:
             try:
-                candidates = self.source.list_artifacts(notebook.id, artifact_type)
+                try:
+                    candidates = list(self.source.list_artifacts(notebook.id, artifact_type))
+                except Exception:
+                    if not known_artifacts:
+                        raise
+                    candidates = []
+                if known_artifacts:
+                    listed_ids = {artifact.id for artifact in candidates}
+                    candidates.extend(
+                        artifact for artifact in known_artifacts
+                        if artifact.notebook_id == notebook.id and artifact.id not in listed_ids
+                    )
                 for artifact in candidates:
                     if artifact_ids is not None and artifact.id not in artifact_ids:
                         continue

@@ -145,6 +145,39 @@ def test_one_unreadable_notebook_does_not_hide_the_others(tmp_path):
     assert "listing failed" in failed.json()["detail"]
 
 
+def test_download_uses_the_listing_already_shown(tmp_path):
+    class Flaky(FakeAdapter):
+        def __init__(self):
+            super().__init__()
+            self.artifact_calls = 0
+
+        def list_artifacts(self, notebook_id, artifact_type=None):
+            self.artifact_calls += 1
+            if self.artifact_calls > 1:
+                return []
+            return super().list_artifacts(notebook_id, artifact_type)
+
+    source = Flaky()
+    client = TestClient(create_app(source, tmp_path, delay=0, retries=0))
+    listed = client.get(f"/api/notebooks/{source.notebook.id}/artifacts?refresh=true")
+    assert listed.json()[0]["id"] == "a-1"
+    response = client.post("/api/artifacts/download", json={
+        "notebook_id": source.notebook.id, "artifact_ids": ["a-1"],
+    })
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    for _ in range(50):
+        if job["state"] in {"completed", "failed"}:
+            break
+        time.sleep(0.02)
+        job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["state"] == "completed"
+    assert job["downloaded"] == 1
+    saved = client.get(f"/api/notebooks/{source.notebook.id}/artifacts").json()
+    assert saved[0]["state"] == "downloaded"
+
+
 def test_server_requires_confirmation_for_heavy_artifacts(tmp_path):
     source = FakeAdapter()
     audio = Artifact("audio-1", source.notebook.id, "audio", "Audio", None, "v1",

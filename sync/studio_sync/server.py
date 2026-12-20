@@ -31,10 +31,11 @@ class SessionExpiredError(RuntimeError):
 
 
 class Job:
-    def __init__(self, notebook_id: str, artifact_ids: list[str]) -> None:
+    def __init__(self, notebook_id: str, artifact_ids: list[str], artifacts: list[Any] | None = None) -> None:
         self.id = uuid.uuid4().hex
         self.notebook_id = notebook_id
         self.artifact_ids = artifact_ids
+        self.artifacts = list(artifacts or [])
         self.state = "queued"
         self.downloaded = 0
         self.total = len(artifact_ids)
@@ -58,6 +59,23 @@ class ServerState:
         self.executor = ThreadPoolExecutor(max_workers=2)
         self.incomplete_notebooks: tuple[str, ...] = ()
         self.listing_failures: dict[str, str] = {}
+        self.known_artifacts: dict[str, dict[str, Any]] = {}
+        self.catalog_lock = threading.Lock()
+
+    def remember_artifacts(self, notebook_id: str, items: list[Any]) -> None:
+        """Keep the last non-empty listing so a later empty read cannot hide it."""
+        if not items:
+            return
+        self.known_artifacts[notebook_id] = {str(item.id): item for item in items}
+
+    def resolve_artifacts(self, notebook_id: str, artifact_ids: list[str]) -> list[Any]:
+        wanted = [str(artifact_id) for artifact_id in artifact_ids]
+        known = self.known_artifacts.get(notebook_id, {})
+        if any(artifact_id not in known for artifact_id in wanted):
+            listed = self.artifacts_for(notebook_id, refresh=True)
+            self.remember_artifacts(notebook_id, listed)
+            known = self.known_artifacts.get(notebook_id, {})
+        return [known[artifact_id] for artifact_id in wanted if artifact_id in known]
 
     def listings(self, refresh: bool = False) -> tuple[list[Any], dict[str, list[Any]]]:
         if not refresh and self.cache and time.monotonic() - self.cache[0] < self.cache_seconds:
@@ -74,6 +92,9 @@ class ServerState:
         self.incomplete_notebooks = tuple(incomplete)
         self.listing_failures = failures
         self.cache = (time.monotonic(), notebooks, artifacts, self.incomplete_notebooks, dict(failures))
+        for notebook_id, items in artifacts.items():
+            if notebook_id not in failures:
+                self.remember_artifacts(notebook_id, items)
         return notebooks, artifacts
 
     def artifacts_for(self, notebook_id: str, refresh: bool = False) -> list[Any]:
@@ -90,6 +111,7 @@ class ServerState:
                 raise SessionExpiredError from exc
             raise
         incomplete = getattr(self.source, "last_listing_complete", True) is False
+        self.remember_artifacts(notebook_id, items)
         if self.cache:
             cached_notebooks, cached_artifacts, cached_incomplete, cached_failures = (
                 self.cache[1], dict(self.cache[2]), list(self.cache[3]), dict(self.cache[4])
@@ -263,18 +285,16 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
     def download(request: DownloadRequest) -> dict[str, str]:
         try:
             list(state.source.list_notebooks())
-            listed = state.artifacts_for(request.notebook_id)
+            selected = state.resolve_artifacts(request.notebook_id, request.artifact_ids)
         except Exception as exc:
             if isinstance(exc, SessionExpiredError) or _session_expired(exc):
                 raise HTTPException(503, "SESSION_EXPIRED") from exc
             raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
-        items = {item.id: item for item in listed}
-        selected = [items[item_id] for item_id in request.artifact_ids if item_id in items]
         if len(selected) != len(request.artifact_ids):
             raise HTTPException(404, "Un artefact demandé est introuvable")
         if any(_artifact_type(item) in {"audio", "video"} for item in selected) and not request.confirm_heavy:
             raise HTTPException(400, "confirm_heavy=true est requis pour audio/vidéo")
-        job = Job(request.notebook_id, request.artifact_ids)
+        job = Job(request.notebook_id, request.artifact_ids, selected)
         state.jobs[job.id] = job
         state.executor.submit(_run_job, state, job)
         return {"job_id": job.id}
@@ -314,7 +334,12 @@ def _run_job(state: ServerState, job: Job) -> None:
             job.downloaded = stats.downloaded + stats.skipped
 
     try:
-        failures = engine.sync(notebook_id=job.notebook_id, artifact_ids=set(job.artifact_ids), progress=progress)
+        failures = engine.sync(
+            notebook_id=job.notebook_id,
+            artifact_ids=set(job.artifact_ids),
+            known_artifacts=job.artifacts,
+            progress=progress,
+        )
     except Exception as exc:
         with job.lock:
             job.failures = [{"id": job.notebook_id, "type": "job", "cause": str(exc)}]

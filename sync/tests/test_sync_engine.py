@@ -110,6 +110,16 @@ def test_stats_report_download_and_skip(tmp_path):
     assert engine.stats.skipped == 1
 
 
+def test_sync_downloads_a_known_artifact_missing_from_a_later_listing(tmp_path):
+    adapter = FakeAdapter()
+    known = adapter.artifact
+    adapter.list_artifacts = lambda notebook_id, artifact_type=None: []
+    engine = SyncEngine(adapter, tmp_path, delay=0)
+    assert engine.sync(notebook_id=adapter.notebook.id, artifact_ids={known.id}, known_artifacts=[known]) == 0
+    assert adapter.downloads == 1
+    assert (tmp_path / "manifest.json").is_file()
+
+
 def test_partial_sync_keeps_artifacts_from_other_notebooks(tmp_path):
     adapter = _TwoNotebooks()
     assert SyncEngine(adapter, tmp_path, delay=0).sync() == 0
