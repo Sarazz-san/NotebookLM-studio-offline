@@ -95,6 +95,10 @@ class NotebookLMPyAdapter(StudioSource):
             return await client.artifacts.list(notebook_id)
         result: list[Artifact] = []
         for row in self._call(operation):
+            # notebooklm-py rows expose is_completed. Test doubles without that
+            # attribute stay visible so the adapter contract remains unchanged.
+            if getattr(row, "is_completed", True) is False:
+                continue
             kind = _normalise_type(getattr(row, "kind", getattr(row, "type", "unknown")))
             if artifact_type and kind != _normalise_type(artifact_type):
                 continue
