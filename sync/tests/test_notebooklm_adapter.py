@@ -10,9 +10,10 @@ from studio_sync.adapter.notebooklm_py import NotebookLMPyAdapter
 
 
 class Row:
-    def __init__(self, kind, title="A/B", *, updated=None, created=None):
-        self.id, self.kind, self.title = "a1", kind, title
+    def __init__(self, kind, title="A/B", *, updated=None, created=None, completed=True, artifact_id="a1"):
+        self.id, self.kind, self.title = artifact_id, kind, title
         self.created_at, self.last_modified_at = created, updated
+        self.is_completed = completed
 
 
 class FakeArtifacts:
@@ -46,6 +47,12 @@ def test_adapter_maps_types_and_formats():
     NotebookLMPyAdapter(client=FakeClient([rows[0]])).download_file(artifacts[0], 0, destination)
     assert destination.read_bytes() == b"pdf"
     destination.unlink()
+
+
+def test_adapter_lists_only_completed_artifacts():
+    rows = [Row("report", artifact_id="ready"), Row("quiz", artifact_id="pending", completed=False)]
+    artifacts = NotebookLMPyAdapter(client=FakeClient(rows)).list_artifacts("nb")
+    assert [artifact.id for artifact in artifacts] == ["ready"]
 
 
 def test_adapter_source_updated_falls_back_to_created_at():

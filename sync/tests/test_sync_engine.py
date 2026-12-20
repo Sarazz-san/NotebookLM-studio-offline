@@ -1,6 +1,39 @@
 import json
+from pathlib import Path
+
+from studio_sync.models import Artifact, ArtifactFile, Notebook
 from studio_sync.sync_engine import SyncEngine
 from .fake_adapter import FakeAdapter
+
+
+class _TwoNotebooks:
+    def __init__(self):
+        import hashlib
+        payload = b"hello"
+        digest = hashlib.sha256(payload).hexdigest()
+        self.payload = payload
+        self.notebooks = [Notebook("nb-1", "First", ""), Notebook("nb-2", "Second", "")]
+        self.artifacts = {
+            "nb-1": Artifact("a-1", "nb-1", "report", "R1", None, "v1",
+                             [ArtifactFile("r1.md", "text/markdown", 5, digest)]),
+            "nb-2": Artifact("a-2", "nb-2", "report", "R2", None, "v1",
+                             [ArtifactFile("r2.md", "text/markdown", 5, digest)]),
+        }
+
+    def login(self):
+        pass
+
+    def list_notebooks(self):
+        return self.notebooks
+
+    def list_artifacts(self, notebook_id, artifact_type=None):
+        artifact = self.artifacts[notebook_id]
+        if artifact_type and artifact.type != artifact_type:
+            return []
+        return [artifact]
+
+    def download_file(self, artifact, file_index, destination: Path):
+        destination.write_bytes(self.payload)
 
 
 def test_sync_writes_manifest_and_files(tmp_path):
@@ -75,6 +108,71 @@ def test_stats_report_download_and_skip(tmp_path):
     assert engine.stats.downloaded == 1
     engine.sync()
     assert engine.stats.skipped == 1
+
+
+def test_partial_sync_keeps_artifacts_from_other_notebooks(tmp_path):
+    adapter = _TwoNotebooks()
+    assert SyncEngine(adapter, tmp_path, delay=0).sync() == 0
+    assert SyncEngine(adapter, tmp_path, delay=0).sync(notebook_id="nb-1", artifact_ids={"a-1"}) == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert [item["id"] for item in manifest["notebooks"]] == ["nb-1", "nb-2"]
+    assert [item["id"] for item in manifest["artifacts"]] == ["a-1", "a-2"]
+    assert (tmp_path / manifest["artifacts"][1]["files"][0]["path"]).is_file()
+
+
+def test_failed_update_keeps_previous_artifact(tmp_path):
+    adapter = FakeAdapter()
+    assert SyncEngine(adapter, tmp_path, delay=0).sync() == 0
+    adapter.artifact.source_updated_at = "v2"
+
+    def boom(artifact, index, destination):
+        raise OSError("network")
+
+    adapter.download_file = boom
+    assert SyncEngine(adapter, tmp_path, delay=0, retries=0).sync() == 1
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert [item["id"] for item in manifest["artifacts"]] == ["a-1"]
+    assert manifest["artifacts"][0]["source_updated_at"] == "v1"
+    saved = tmp_path / manifest["artifacts"][0]["files"][0]["path"]
+    assert saved.read_bytes() == b"hello"
+
+
+def test_download_records_hash_and_size_from_disk(tmp_path):
+    import hashlib
+    adapter = FakeAdapter()
+    adapter.artifact.files = [ArtifactFile("report.md", "text/markdown", 0, "")]
+    assert SyncEngine(adapter, tmp_path, delay=0).sync() == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    recorded = manifest["artifacts"][0]["files"][0]
+    assert recorded["sha256"] == hashlib.sha256(b"hello").hexdigest()
+    assert recorded["size"] == 5
+
+
+def test_missing_timestamp_repairs_empty_hash_without_redownload(tmp_path):
+    import hashlib
+    adapter = FakeAdapter()
+    adapter.artifact.source_updated_at = None
+    adapter.artifact.files = [ArtifactFile("report.md", "text/markdown", 0, "")]
+    SyncEngine(adapter, tmp_path, delay=0).sync()
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["artifacts"][0]["files"][0]["sha256"] = ""
+    manifest_path.write_text(json.dumps(manifest))
+    SyncEngine(adapter, tmp_path, delay=0).sync()
+    repaired = json.loads(manifest_path.read_text())
+    assert adapter.downloads == 1
+    assert repaired["artifacts"][0]["files"][0]["sha256"] == hashlib.sha256(b"hello").hexdigest()
+
+
+def test_same_timestamp_redownloads_when_file_is_missing(tmp_path):
+    adapter = FakeAdapter()
+    SyncEngine(adapter, tmp_path, delay=0).sync()
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    (tmp_path / manifest["artifacts"][0]["files"][0]["path"]).unlink()
+    SyncEngine(adapter, tmp_path, delay=0).sync()
+    assert adapter.downloads == 2
+    restored = json.loads((tmp_path / "manifest.json").read_text())
+    assert (tmp_path / restored["artifacts"][0]["files"][0]["path"]).read_bytes() == b"hello"
 
 
 def test_retry_recovers_after_transient_failure(tmp_path):

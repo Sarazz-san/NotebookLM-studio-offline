@@ -49,12 +49,65 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _library_path(library: Path, file_info: dict[str, Any]) -> Path:
+    return library / str(file_info.get("path", "")).replace("/", os.sep)
+
+
 def _manifest_files_intact(library: Path, artifact: dict[str, Any]) -> bool:
-    for file_info in artifact.get("files", []):
-        path = library / str(file_info.get("path", "")).replace("/", os.sep)
-        if not path.is_file() or _sha256(path) != file_info.get("sha256"):
+    files = artifact.get("files", [])
+    if not files:
+        return False
+    for file_info in files:
+        path = _library_path(library, file_info)
+        if not path.is_file():
             return False
-    return bool(artifact.get("files"))
+        expected = file_info.get("sha256") or ""
+        # An empty digest comes from older manifests. The file still counts as
+        # present; the next successful write stores the digest measured on disk.
+        if expected and _sha256(path) != expected:
+            return False
+    return True
+
+
+def _refresh_file_records(library: Path, artifact: dict[str, Any]) -> dict[str, Any]:
+    files = []
+    changed = False
+    for file_info in artifact.get("files", []):
+        path = _library_path(library, file_info)
+        if not path.is_file():
+            return artifact
+        digest = _sha256(path)
+        size = path.stat().st_size
+        updated = dict(file_info)
+        if updated.get("sha256") != digest or updated.get("size") != size:
+            updated["sha256"] = digest
+            updated["size"] = size
+            changed = True
+        files.append(updated)
+    if not changed:
+        return artifact
+    refreshed = dict(artifact)
+    refreshed["files"] = files
+    return refreshed
+
+
+def _merge_notebooks(existing: list[dict[str, Any]], current: list[Notebook]) -> list[dict[str, Any]]:
+    order = [item["id"] for item in existing if item.get("id")]
+    by_id = {item["id"]: item for item in existing if item.get("id")}
+    for notebook in current:
+        record = Notebook(notebook.id, notebook.title, f"{slugify(notebook.title)}-{short_id(notebook.id)}").as_dict()
+        if notebook.id not in by_id:
+            order.append(notebook.id)
+        by_id[notebook.id] = record
+    return [by_id[notebook_id] for notebook_id in order]
+
+
+def _reusable(library: Path, old: dict[str, Any] | None, artifact: Artifact, force: bool) -> bool:
+    if force or old is None or not _manifest_files_intact(library, old):
+        return False
+    if artifact.source_updated_at is None:
+        return True
+    return old.get("source_updated_at") == artifact.source_updated_at
 
 
 def load_manifest(path: Path) -> dict[str, Any]:
@@ -91,12 +144,17 @@ class SyncEngine:
         notebooks = list(self.source.list_notebooks())
         if notebook_id:
             notebooks = [n for n in notebooks if n.id == notebook_id]
-        manifest["notebooks"] = [
-            Notebook(n.id, n.title, f"{slugify(n.title)}-{short_id(n.id)}").as_dict()
-            for n in notebooks
-        ]
-        previous = {(a["id"], a.get("source_updated_at")): a for a in manifest.get("artifacts", [])}
-        artifacts: list[dict[str, Any]] = []
+        manifest["notebooks"] = _merge_notebooks(list(manifest.get("notebooks", [])), notebooks)
+        previous_by_id = {item["id"]: item for item in manifest.get("artifacts", []) if item.get("id")}
+        order = [item["id"] for item in manifest.get("artifacts", []) if item.get("id")]
+        merged = dict(previous_by_id)
+
+        def remember(record: dict[str, Any]) -> None:
+            artifact_id = record["id"]
+            if artifact_id not in merged:
+                order.append(artifact_id)
+            merged[artifact_id] = record
+
         for notebook in notebooks:
             try:
                 candidates = self.source.list_artifacts(notebook.id, artifact_type)
@@ -106,27 +164,28 @@ class SyncEngine:
                     self.stats.discovered += 1
                     self.stats.by_notebook[notebook.title] = self.stats.by_notebook.get(notebook.title, 0) + 1
                     self.stats.by_type[artifact.type] = self.stats.by_type.get(artifact.type, 0) + 1
+                    old = previous_by_id.get(artifact.id)
                     try:
-                        old = previous.get((artifact.id, artifact.source_updated_at))
-                        if artifact.source_updated_at is None:
-                            old = next((item for (aid, _), item in previous.items() if aid == artifact.id), None)
-                            if old and not _manifest_files_intact(self.library, old):
-                                old = None
-                        if old and not self.force:
-                            artifacts.append(old)
+                        if old is not None and _reusable(self.library, old, artifact, self.force):
+                            remember(_refresh_file_records(self.library, old) if not self.dry_run else old)
                             self.stats.skipped += 1
                             LOG.info("ignoré: %s (%s)", artifact.id, artifact.type)
                             continue
-                        result = self._download_with_retry(notebook, artifact)
-                        artifacts.append(result)
+                        remember(self._download_with_retry(notebook, artifact))
                         self.stats.downloaded += 1
                     except Exception as exc:
                         self.stats.failures.append((artifact.id, artifact.type, str(exc)))
                         LOG.error("échec: %s (%s): %s", artifact.id, artifact.type, exc)
+                        if old and _manifest_files_intact(self.library, old):
+                            remember(_refresh_file_records(self.library, old) if not self.dry_run else old)
             except Exception:
                 self.stats.failures.append((notebook.id, "listing", "échec de lecture des artefacts"))
                 LOG.error("échec de lecture des artefacts du notebook %s", notebook.id)
-        manifest.update({"schema_version": 1, "synced_at": now_iso(), "artifacts": artifacts})
+        manifest.update({
+            "schema_version": 1,
+            "synced_at": now_iso(),
+            "artifacts": [merged[artifact_id] for artifact_id in order if artifact_id in merged],
+        })
         if not self.dry_run:
             _atomic_json(self.manifest_path, manifest)
         return len(self.stats.failures)
@@ -165,9 +224,11 @@ class SyncEngine:
                     raise ValueError(f"sha256 mismatch for {relative}")
                 os.replace(part, destination)
                 size = destination.stat().st_size
+                stored_hash = actual_hash
             else:
                 size = metadata.size
-            files.append(ArtifactFile("/".join(relative.parts), metadata.format, size, metadata.sha256))
+                stored_hash = metadata.sha256
+            files.append(ArtifactFile("/".join(relative.parts), metadata.format, size, stored_hash))
         return {"id": artifact.id, "notebook_id": artifact.notebook_id, "type": artifact.type,
                 "title": artifact.title, "created_at": artifact.created_at,
                 "source_updated_at": artifact.source_updated_at,
