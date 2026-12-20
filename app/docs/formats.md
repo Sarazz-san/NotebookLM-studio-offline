@@ -53,8 +53,8 @@ Arbre `{ "name": "Racine", "children": [ … ] }`.
 - tableau : CSV, en-tête fixe et filtre
 - slides : PDF en scène de présentation, clavier et plein écran
 - infographie et carte : image avec zoom et déplacement
-- mind map : arbre dépliable branche par branche, et diagramme avec zoom libre
-- quiz : une question à la fois, indice, puis score
-- flashcards : recto/verso, mélange, cartes à revoir
+- mind map : diagramme avec zoom libre, nœuds pliables un par un, tout plier et tout déplier
+- quiz : une question à la fois, précédente et suivante même sans réponse, indice, vérification facultative, puis score
+- flashcards : recto et verso distincts, mélange, cartes à revoir
 - audio et vidéo : lecture avec vitesse
 - fichier ou type sans lecteur dédié : le contenu est reconnu (PDF, image, texte, JSON) ou proposé au téléchargement

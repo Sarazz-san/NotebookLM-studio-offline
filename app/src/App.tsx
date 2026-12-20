@@ -4,6 +4,8 @@ import { formatSize, icons, labels } from "./labels";
 import type { Artifact, Notebook } from "./types";
 import { Viewer } from "./viewers";
 
+const TYPE_ORDER = ["audio", "video", "slide-deck", "report", "infographic", "fantasy-map", "mind-map", "flashcards", "quiz", "data-table", "file"];
+
 function messageFor(error: unknown): string {
   if (error instanceof ApiError && error.message === "SESSION_EXPIRED") return "Connectez votre compte NotebookLM pour télécharger ou actualiser le catalogue.";
   if (error instanceof Error) return error.message;
@@ -55,8 +57,11 @@ export function App() {
   const [checked, setChecked] = useState<string[]>([]);
   const [active, setActive] = useState<Artifact | null>(null);
   const [query, setQuery] = useState("");
+  const [artifactQuery, setArtifactQuery] = useState("");
+  const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const reader = useRef<HTMLElement>(null);
   const [job, setJob] = useState<{ downloaded: number; total: number } | null>(null);
   const [catalog, setCatalog] = useState<CatalogSource>("remote");
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
@@ -95,6 +100,8 @@ export function App() {
     setSelected(notebook);
     setActive(null);
     setChecked([]);
+    setArtifactQuery("");
+    setOpening(true);
     setError("");
     try {
       const result = await api.artifacts(notebook.id, true);
@@ -106,11 +113,31 @@ export function App() {
       setArtifacts([]);
       setCatalogComplete(false);
       setError(messageFor(reason));
+    } finally {
+      setOpening(false);
     }
   };
 
   const visible = useMemo(() => notebooks.filter((notebook) => notebook.title.toLowerCase().includes(query.toLowerCase())), [notebooks, query]);
+  const shownArtifacts = useMemo(() => {
+    const needle = artifactQuery.trim().toLowerCase();
+    if (!needle) return artifacts;
+    return artifacts.filter((artifact) => artifact.title.toLowerCase().includes(needle) || (labels[artifact.type] ?? artifact.type).toLowerCase().includes(needle));
+  }, [artifacts, artifactQuery]);
+  const grouped = useMemo(() => {
+    const groups = Object.groupBy(shownArtifacts, (artifact) => artifact.type);
+    return Object.entries(groups).sort(([left], [right]) => {
+      const leftRank = TYPE_ORDER.indexOf(left);
+      const rightRank = TYPE_ORDER.indexOf(right);
+      return (leftRank === -1 ? TYPE_ORDER.length : leftRank) - (rightRank === -1 ? TYPE_ORDER.length : rightRank) || left.localeCompare(right);
+    });
+  }, [shownArtifacts]);
   const canDownload = authenticated === true && catalog === "remote";
+
+  useEffect(() => {
+    if (!active || window.innerWidth > 980) return;
+    reader.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [active]);
 
   const download = async (ids: string[]) => {
     if (!selected || !ids.length || !canDownload) return;
@@ -153,7 +180,7 @@ export function App() {
   const lightIds = artifacts.filter((artifact) => artifact.state !== "downloaded" && !["audio", "video"].includes(artifact.type)).map((artifact) => artifact.id);
 
   return (
-    <main>
+    <main className={selected && active ? "reading" : undefined}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">✦</span>
@@ -207,34 +234,41 @@ export function App() {
               <button className="primary" onClick={() => void download(checked)} disabled={!canDownload || !checked.length}>Télécharger la sélection</button>
             </div>
           </section>
-          <div className="workspace">
+          <div className={`workspace${active ? " with-reader" : ""}`}>
+            {active && (
+              <aside className="viewer embedded" key={active.id} ref={reader}>
+                <div className="viewer-head">
+                  <div><span className="eyebrow">LECTEUR · {(labels[active.type] ?? active.type).toUpperCase()}</span><h2>{active.title}</h2></div>
+                  <button type="button" onClick={() => setActive(null)}>Fermer</button>
+                </div>
+                <Viewer artifact={active} />
+              </aside>
+            )}
             <section className="artifact-list">
-              {Object.entries(Object.groupBy(artifacts, (artifact) => artifact.type)).map(([type, items]) => (
+              <div className="list-toolbar">
+                <label className="search"><span>⌕</span><input value={artifactQuery} onChange={(event) => setArtifactQuery(event.target.value)} placeholder="Filtrer les artefacts…" /></label>
+                <span className="result-count">{shownArtifacts.length} artefact{shownArtifacts.length === 1 ? "" : "s"}</span>
+              </div>
+              {opening && <div className="notice" role="status">Lecture du notebook…</div>}
+              {!opening && !artifacts.length && <div className="notice">{!catalogComplete ? "Les artefacts de ce notebook n’ont pas pu être lus." : "Aucun artefact dans ce notebook."}</div>}
+              {!opening && artifacts.length > 0 && !shownArtifacts.length && <div className="notice">Aucun artefact ne correspond à ce filtre.</div>}
+              {grouped.map(([type, items]) => (
                 <div className="group" key={type}>
                   <div className="group-title"><span>{icons[type] ?? "•"}</span><h2>{labels[type] ?? type}</h2><small>{items?.length ?? 0}</small></div>
                   {items?.map((artifact) => (
-                    <div className={`artifact ${artifact.state}`} key={artifact.id}>
+                    <div className={`artifact ${artifact.state}${active?.id === artifact.id ? " active" : ""}`} key={artifact.id}>
                       <input type="checkbox" aria-label={`Sélectionner ${artifact.title}`} checked={checked.includes(artifact.id)} onChange={(event) => setChecked(event.target.checked ? [...checked, artifact.id] : checked.filter((id) => id !== artifact.id))} disabled={!canDownload || artifact.state === "downloaded"} />
                       <span className="artifact-icon">{icons[artifact.type] ?? "•"}</span>
                       <button type="button" className="artifact-copy" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>
                         <b>{artifact.title}</b>
-                        <small>{artifact.state === "downloaded" ? "Disponible hors ligne" : "Sur Google"}{formatSize(artifact.size)}</small>
+                        <small>{artifact.state === "downloaded" ? "Disponible hors ligne" : artifact.state === "failed" ? "Téléchargement en échec" : "Sur Google"}{formatSize(artifact.size)}</small>
                       </button>
-                      <button type="button" className="open-button" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>{artifact.state === "downloaded" ? "Visualiser" : "À télécharger"}</button>
+                      <button type="button" className="open-button" onClick={() => artifact.state === "downloaded" && setActive(artifact)} disabled={artifact.state !== "downloaded"}>{artifact.state === "downloaded" ? (active?.id === artifact.id ? "Ouvert" : "Visualiser") : "À télécharger"}</button>
                     </div>
                   ))}
                 </div>
               ))}
             </section>
-            {active && (
-              <aside className="viewer viewer-stage">
-                <div className="viewer-head">
-                  <div><span className="eyebrow">LECTEUR</span><h2>{active.title}</h2></div>
-                  <button onClick={() => setActive(null)}>Fermer</button>
-                </div>
-                <Viewer artifact={active} />
-              </aside>
-            )}
           </div>
           {job && <div className="notice progress" aria-live="polite">Téléchargement en cours… {job.downloaded} / {job.total}</div>}
         </>
