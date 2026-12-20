@@ -31,6 +31,18 @@ Une liste `[{ "question": "…", "options": ["…"], "answer": "…" }]` reste a
 }
 ```
 
+NotebookLM peut aussi enregistrer le recto et le verso comme des blocs :
+
+```json
+{
+  "title": "Cartes",
+  "cards": [{
+    "front": { "flashcardContentBlock": [{ "type": "text", "content": "Recto" }] },
+    "back": { "flashcardContentBlock": [{ "type": "text", "content": "Verso" }] }
+  }]
+}
+```
+
 ## Mind map
 
 Arbre `{ "name": "Racine", "children": [ … ] }`.

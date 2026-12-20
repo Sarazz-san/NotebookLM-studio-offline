@@ -43,11 +43,28 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+function readableText(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    return value.map(readableText).filter((part) => part !== "").join("\n");
+  }
+  const record = asRecord(value);
+  if (!record) return "";
+  if (record.flashcardContentBlock != null) return readableText(record.flashcardContentBlock);
+  if (record.content != null) return readableText(record.content);
+  if (record.text != null) return readableText(record.text);
+  if (typeof record.alt === "string" && record.alt) return record.alt;
+  if (record.label != null) return readableText(record.label);
+  return "";
+}
+
 function cardFrom(item: unknown): Card | null {
   const record = asRecord(item);
   if (!record) return null;
-  const front = String(record.front ?? record.question ?? record.f ?? "");
-  const back = String(record.back ?? record.answer ?? record.b ?? "");
+  const front = readableText(record.front ?? record.question ?? record.f ?? "");
+  const back = readableText(record.back ?? record.answer ?? record.b ?? "");
   if (!front && !back) return null;
   return { front, back };
 }

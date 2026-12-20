@@ -22,6 +22,26 @@ describe("parseurs", () => {
     expect(parseFlashcards({ title: "Cartes", cards: [{ front: "Recto", back: "Verso" }] })).toEqual([{ front: "Recto", back: "Verso" }]);
   });
 
+  it("lit les flashcards NotebookLM dont le recto est un bloc de contenu", () => {
+    const cards = parseFlashcards({
+      title: "Signaux Flashcards",
+      cards: [{
+        front: {
+          flashcardContentBlock: [
+            { type: "text", content: "Le signal sinusoïdal ci-dessous voit son amplitude diminuer." },
+            { type: "image", reference: "img-1", alt: "Onde sinusoïdale dont l'amplitude décroît" },
+            { type: "text", content: "Quel phénomène cela illustre-t-il ?" },
+          ],
+        },
+        back: { flashcardContentBlock: [{ type: "text", content: "L'atténuation" }] },
+      }],
+    });
+    expect(cards).toEqual([{
+      front: "Le signal sinusoïdal ci-dessous voit son amplitude diminuer.\nOnde sinusoïdale dont l'amplitude décroît\nQuel phénomène cela illustre-t-il ?",
+      back: "L'atténuation",
+    }]);
+  });
+
   it("parse une mind map name/children", () => {
     expect(parseMindMap({ title: "Root", children: [{ name: "Child" }] })?.children?.[0].name).toBe("Child");
   });
