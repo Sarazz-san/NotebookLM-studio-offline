@@ -53,14 +53,16 @@ class ServerState:
                  cache_seconds: int = 300) -> None:
         self.source, self.library = source, library
         self.delay, self.retries, self.cache_seconds = delay, retries, cache_seconds
-        self.cache: tuple[float, list[Any], dict[str, list[Any]], tuple[str, ...]] | None = None
+        self.cache: tuple[float, list[Any], dict[str, list[Any]], tuple[str, ...], dict[str, str]] | None = None
         self.jobs: dict[str, Job] = {}
         self.executor = ThreadPoolExecutor(max_workers=2)
         self.incomplete_notebooks: tuple[str, ...] = ()
+        self.listing_failures: dict[str, str] = {}
 
     def listings(self, refresh: bool = False) -> tuple[list[Any], dict[str, list[Any]]]:
         if not refresh and self.cache and time.monotonic() - self.cache[0] < self.cache_seconds:
             self.incomplete_notebooks = self.cache[3]
+            self.listing_failures = dict(self.cache[4])
             return self.cache[1], self.cache[2]
         try:
             notebooks = list(self.source.list_notebooks())
@@ -68,8 +70,57 @@ class ServerState:
             if _session_expired(exc):
                 raise SessionExpiredError from exc
             raise
+        artifacts, incomplete, failures = self._read_artifacts(notebooks)
+        self.incomplete_notebooks = tuple(incomplete)
+        self.listing_failures = failures
+        self.cache = (time.monotonic(), notebooks, artifacts, self.incomplete_notebooks, dict(failures))
+        return notebooks, artifacts
+
+    def artifacts_for(self, notebook_id: str, refresh: bool = False) -> list[Any]:
+        """List one notebook without rereading every other notebook's artifacts."""
+        if not refresh and self.cache and time.monotonic() - self.cache[0] < self.cache_seconds:
+            if notebook_id in self.cache[2] and notebook_id not in self.cache[4]:
+                self.incomplete_notebooks = self.cache[3]
+                self.listing_failures = dict(self.cache[4])
+                return list(self.cache[2][notebook_id])
+        try:
+            items = list(self.source.list_artifacts(notebook_id))
+        except Exception as exc:
+            if _session_expired(exc):
+                raise SessionExpiredError from exc
+            raise
+        incomplete = getattr(self.source, "last_listing_complete", True) is False
+        if self.cache:
+            cached_notebooks, cached_artifacts, cached_incomplete, cached_failures = (
+                self.cache[1], dict(self.cache[2]), list(self.cache[3]), dict(self.cache[4])
+            )
+            cached_artifacts[notebook_id] = items
+            cached_failures.pop(notebook_id, None)
+            cached_incomplete = [item for item in cached_incomplete if item != notebook_id]
+            if incomplete:
+                cached_incomplete.append(notebook_id)
+            self.incomplete_notebooks = tuple(cached_incomplete)
+            self.listing_failures = cached_failures
+            self.cache = (self.cache[0], cached_notebooks, cached_artifacts, self.incomplete_notebooks, cached_failures)
+        else:
+            self.incomplete_notebooks = (notebook_id,) if incomplete else ()
+            self.listing_failures = {}
+        return items
+
+    def _read_artifacts(self, notebooks: list[Any]) -> tuple[dict[str, list[Any]], list[str], dict[str, str]]:
+        notebook_ids = [notebook.id for notebook in notebooks]
+        batch = getattr(self.source, "list_artifacts_by_notebook", None)
+        if callable(batch):
+            try:
+                artifacts, failures, incomplete = batch(notebook_ids)
+            except Exception as exc:
+                if _session_expired(exc):
+                    raise SessionExpiredError from exc
+                raise
+            return artifacts, list(incomplete), dict(failures)
         artifacts: dict[str, list[Any]] = {}
         incomplete: list[str] = []
+        failures: dict[str, str] = {}
         for notebook in notebooks:
             try:
                 artifacts[notebook.id] = list(self.source.list_artifacts(notebook.id))
@@ -78,13 +129,12 @@ class ServerState:
                     raise SessionExpiredError from exc
                 # One unreadable notebook must not hide the rest of the account.
                 artifacts[notebook.id] = []
+                failures[notebook.id] = str(exc)
                 incomplete.append(notebook.id)
                 continue
             if getattr(self.source, "last_listing_complete", True) is False:
                 incomplete.append(notebook.id)
-        self.incomplete_notebooks = tuple(incomplete)
-        self.cache = (time.monotonic(), notebooks, artifacts, self.incomplete_notebooks)
-        return notebooks, artifacts
+        return artifacts, incomplete, failures
 
 
 def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retries: int = 3,
@@ -149,8 +199,13 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
             for item in items:
                 kind = _artifact_type(item)
                 counts[kind] = counts.get(kind, 0) + 1
-            result.append({"id": notebook.id, "title": notebook.title, "counts": counts,
-                           "downloaded": sum(1 for item in items if item.id in downloaded)})
+            entry = {"id": notebook.id, "title": notebook.title, "counts": counts,
+                     "downloaded": sum(1 for item in items if item.id in downloaded)}
+            failure = state.listing_failures.get(notebook.id)
+            if failure:
+                entry["artifacts_unavailable"] = True
+                entry["listing_error"] = failure
+            result.append(entry)
         seen = {item["id"] for item in result}
         for local in _local_notebooks(library):
             if local["id"] not in seen:
@@ -160,7 +215,7 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
     @app.get("/api/notebooks/{notebook_id}/artifacts")
     def artifacts(notebook_id: str, response: Response, refresh: bool = False) -> list[dict[str, Any]]:
         try:
-            notebooks_rows, by_notebook = state.listings(refresh)
+            notebooks_rows = list(state.source.list_notebooks())
         except Exception as exc:
             local = _local_artifacts(library, notebook_id)
             if local is not None:
@@ -169,18 +224,28 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
             if isinstance(exc, SessionExpiredError) or _session_expired(exc):
                 raise HTTPException(503, "SESSION_EXPIRED") from exc
             raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
-        response.headers["X-Studio-Catalog"] = "remote"
-        if notebook_id in state.incomplete_notebooks:
-            response.headers["X-Studio-Catalog-Complete"] = "false"
         if not any(n.id == notebook_id for n in notebooks_rows):
             local = _local_artifacts(library, notebook_id)
             if local is None:
                 raise HTTPException(404, "Notebook introuvable")
             response.headers["X-Studio-Catalog"] = "local"
             return local
+        try:
+            items = state.artifacts_for(notebook_id, refresh)
+        except Exception as exc:
+            local = _local_artifacts(library, notebook_id)
+            if local is not None:
+                response.headers["X-Studio-Catalog"] = "local"
+                return local
+            if isinstance(exc, SessionExpiredError) or _session_expired(exc):
+                raise HTTPException(503, "SESSION_EXPIRED") from exc
+            raise HTTPException(502, f"Les artefacts de ce notebook n'ont pas pu être lus : {exc}") from exc
+        response.headers["X-Studio-Catalog"] = "remote"
+        if notebook_id in state.incomplete_notebooks:
+            response.headers["X-Studio-Catalog-Complete"] = "false"
         manifest = {a["id"]: a for a in load_manifest(library / "manifest.json").get("artifacts", [])}
         result = []
-        for item in by_notebook.get(notebook_id, []):
+        for item in items:
             saved = manifest.get(item.id)
             downloaded = bool(saved and _files_present(library, saved))
             result.append({"id": item.id, "type": _artifact_type(item), "title": item.title,
@@ -197,12 +262,13 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
     @app.post("/api/artifacts/download", status_code=202)
     def download(request: DownloadRequest) -> dict[str, str]:
         try:
-            _, by_notebook = state.listings()
-        except SessionExpiredError as exc:
-            raise HTTPException(503, "SESSION_EXPIRED") from exc
+            list(state.source.list_notebooks())
+            listed = state.artifacts_for(request.notebook_id)
         except Exception as exc:
+            if isinstance(exc, SessionExpiredError) or _session_expired(exc):
+                raise HTTPException(503, "SESSION_EXPIRED") from exc
             raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
-        items = {item.id: item for item in by_notebook.get(request.notebook_id, [])}
+        items = {item.id: item for item in listed}
         selected = [items[item_id] for item_id in request.artifact_ids if item_id in items]
         if len(selected) != len(request.artifact_ids):
             raise HTTPException(404, "Un artefact demandé est introuvable")

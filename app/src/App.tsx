@@ -61,6 +61,7 @@ export function App() {
   const [catalog, setCatalog] = useState<CatalogSource>("remote");
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [catalogComplete, setCatalogComplete] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
   const poll = useRef<number | null>(null);
 
   const load = async () => {
@@ -71,6 +72,7 @@ export function App() {
       setNotebooks(result.data);
       setCatalog(result.source);
       setCatalogComplete(result.complete);
+      setCatalogError(result.data.find((notebook) => notebook.listing_error)?.listing_error ?? "");
     } catch (reason) {
       setError(messageFor(reason));
     } finally {
@@ -99,7 +101,10 @@ export function App() {
       setArtifacts(result.data);
       setCatalog(result.source);
       setCatalogComplete(result.complete);
+      setCatalogError("");
     } catch (reason) {
+      setArtifacts([]);
+      setCatalogComplete(false);
       setError(messageFor(reason));
     }
   };
@@ -159,7 +164,7 @@ export function App() {
         </div>
       </header>
       {catalog === "local" && <div className="notice" role="status">Bibliothèque locale. Les fichiers déjà téléchargés restent lisibles sans session NotebookLM.</div>}
-      {!catalogComplete && <div className="notice" role="status">Certains notebooks ou artefacts n’ont pas pu être lus en entier. Actualisez pour réessayer ; les fichiers déjà téléchargés restent disponibles.</div>}
+      {!catalogComplete && <div className="notice" role="status">Certains notebooks ou artefacts n’ont pas pu être lus en entier. Actualisez pour réessayer ; les fichiers déjà téléchargés restent disponibles.{catalogError ? ` ${catalogError}` : ""}</div>}
       {error && <div className="notice error" role="alert">{error}</div>}
       {!selected ? (
         <>
@@ -178,7 +183,7 @@ export function App() {
               <button className="card" key={notebook.id} onClick={() => void open(notebook)}>
                 <div className="card-top"><span className="card-icon">✦</span><span className="arrow">↗</span></div>
                 <h2>{notebook.title}</h2>
-                <p>{Object.entries(notebook.counts).map(([kind, count]) => `${count} ${labels[kind] ?? kind}`).join(" · ") || "Aucun artefact"}</p>
+                <p>{notebook.artifacts_unavailable ? "Artefacts non lus" : Object.entries(notebook.counts).map(([kind, count]) => `${count} ${labels[kind] ?? kind}`).join(" · ") || "Aucun artefact"}</p>
                 <div className="card-foot"><strong>{notebook.downloaded}</strong><span>disponible{notebook.downloaded === 1 ? "" : "s"} hors ligne</span></div>
               </button>
             ))}
@@ -191,7 +196,7 @@ export function App() {
             <div>
               <span className="eyebrow">NOTEBOOK</span>
               <h1>{selected.title}</h1>
-              <p>{artifacts.length} artefact{artifacts.length === 1 ? "" : "s"} · {artifacts.filter((artifact) => artifact.state === "downloaded").length} hors ligne</p>
+              <p>{!catalogComplete && !artifacts.length ? "Les artefacts de ce notebook n’ont pas pu être lus." : `${artifacts.length} artefact${artifacts.length === 1 ? "" : "s"} · ${artifacts.filter((artifact) => artifact.state === "downloaded").length} hors ligne`}</p>
             </div>
             <div className="actions">
               <button onClick={() => void download(lightIds)} disabled={!canDownload || !lightIds.length}>Télécharger les types légers</button>

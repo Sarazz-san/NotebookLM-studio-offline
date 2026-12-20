@@ -55,6 +55,55 @@ def test_adapter_lists_only_completed_artifacts():
     assert [artifact.id for artifact in artifacts] == ["ready"]
 
 
+def test_adapter_keeps_artifacts_whose_status_was_not_read():
+    unknown = Row("report", artifact_id="unknown", completed=False)
+    unknown.status = 0
+    pending = Row("quiz", artifact_id="pending", completed=False)
+    pending.status = 2
+    artifacts = NotebookLMPyAdapter(client=FakeClient([unknown, pending])).list_artifacts("nb")
+    assert [artifact.id for artifact in artifacts] == ["unknown"]
+
+
+def test_adapter_recovers_raw_rows_when_public_listing_fails():
+    class Artifacts(FakeArtifacts):
+        async def list_with_status(self, notebook_id):
+            raise RuntimeError("safe_index drift")
+
+        async def _list_raw(self, notebook_id):
+            return [
+                ["ready", "Rapport", 2, [], 3],
+                "not-a-row",
+            ]
+
+    class Notes:
+        async def list_mind_maps(self, notebook_id):
+            return []
+
+    client = FakeClient([])
+    client.artifacts = Artifacts([])
+    client.notes = Notes()
+    adapter = NotebookLMPyAdapter(client=client)
+    artifacts = adapter.list_artifacts("nb")
+    assert [(item.id, item.type, item.title) for item in artifacts] == [("ready", "report", "Rapport")]
+    assert adapter.last_listing_complete is False
+
+
+def test_adapter_lists_notebooks_with_one_client_and_keeps_readable_ones():
+    class Artifacts(FakeArtifacts):
+        async def list(self, notebook_id):
+            if notebook_id == "nb-2":
+                raise OSError("listing failed")
+            return [Row("audio", artifact_id="a-audio")]
+
+    client = FakeClient([])
+    client.artifacts = Artifacts([])
+    artifacts, failures, incomplete = NotebookLMPyAdapter(client=client).list_artifacts_by_notebook(["nb-1", "nb-2"])
+    assert [item.id for item in artifacts["nb-1"]] == ["a-audio"]
+    assert artifacts["nb-2"] == []
+    assert "listing failed" in failures["nb-2"]
+    assert incomplete == ["nb-2"]
+
+
 def test_adapter_source_updated_falls_back_to_created_at():
     created = datetime(2026, 1, 2, tzinfo=timezone.utc)
     artifact = NotebookLMPyAdapter(client=FakeClient([Row("report", created=created)])).list_artifacts("nb")[0]

@@ -131,8 +131,18 @@ def test_one_unreadable_notebook_does_not_hide_the_others(tmp_path):
     client = TestClient(create_app(Partial(), tmp_path, delay=0))
     response = client.get("/api/notebooks")
     assert response.status_code == 200
-    assert {item["id"] for item in response.json()} == {"nb-123", "nb-2"}
+    payload = {item["id"]: item for item in response.json()}
+    assert set(payload) == {"nb-123", "nb-2"}
+    assert payload["nb-123"]["counts"] == {"report": 1}
+    assert payload["nb-2"]["artifacts_unavailable"] is True
+    assert "listing failed" in payload["nb-2"]["listing_error"]
     assert response.headers["X-Studio-Catalog-Complete"] == "false"
+    opened = client.get("/api/notebooks/nb-123/artifacts?refresh=true")
+    assert opened.status_code == 200
+    assert opened.json()[0]["id"] == "a-1"
+    failed = client.get("/api/notebooks/nb-2/artifacts?refresh=true")
+    assert failed.status_code == 502
+    assert "listing failed" in failed.json()["detail"]
 
 
 def test_server_requires_confirmation_for_heavy_artifacts(tmp_path):
