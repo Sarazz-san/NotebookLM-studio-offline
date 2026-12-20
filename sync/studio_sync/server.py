@@ -13,13 +13,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .adapter.base import StudioSource
+from .adapter.notebooklm_py import _DEFAULTS
+from .models import Artifact, ArtifactFile
 from .sync_engine import SyncEngine, load_manifest
+
+
+class ShownArtifact(BaseModel):
+    id: str
+    type: str = "unknown"
+    title: str = "Artefact"
 
 
 class DownloadRequest(BaseModel):
     notebook_id: str
     artifact_ids: list[str] = Field(min_length=1)
     confirm_heavy: bool = False
+    artifacts: list[ShownArtifact] = Field(default_factory=list)
 
 
 class AuthStatus(BaseModel):
@@ -68,14 +77,31 @@ class ServerState:
             return
         self.known_artifacts[notebook_id] = {str(item.id): item for item in items}
 
-    def resolve_artifacts(self, notebook_id: str, artifact_ids: list[str]) -> list[Any]:
+    def resolve_artifacts(self, notebook_id: str, artifact_ids: list[str],
+                          shown: list[ShownArtifact] | None = None) -> list[Any]:
         wanted = [str(artifact_id) for artifact_id in artifact_ids]
-        known = self.known_artifacts.get(notebook_id, {})
-        if any(artifact_id not in known for artifact_id in wanted):
-            listed = self.artifacts_for(notebook_id, refresh=True)
-            self.remember_artifacts(notebook_id, listed)
-            known = self.known_artifacts.get(notebook_id, {})
-        return [known[artifact_id] for artifact_id in wanted if artifact_id in known]
+        known = dict(self.known_artifacts.get(notebook_id, {}))
+        hints = {str(item.id): item for item in shown or []}
+        missing = [artifact_id for artifact_id in wanted if artifact_id not in known]
+        if missing:
+            try:
+                listed = self.artifacts_for(notebook_id, refresh=True)
+                self.remember_artifacts(notebook_id, listed)
+                known.update(self.known_artifacts.get(notebook_id, {}))
+            except Exception as exc:
+                if isinstance(exc, SessionExpiredError) or _session_expired(exc):
+                    raise
+                # The page already named these artifacts. A failed reread must
+                # not turn a visible artifact into "introuvable".
+                if any(artifact_id not in hints for artifact_id in missing):
+                    raise
+        resolved = []
+        for artifact_id in wanted:
+            if artifact_id in known:
+                resolved.append(known[artifact_id])
+            elif artifact_id in hints:
+                resolved.append(_artifact_from_shown(notebook_id, hints[artifact_id]))
+        return resolved
 
     def listings(self, refresh: bool = False) -> tuple[list[Any], dict[str, list[Any]]]:
         if not refresh and self.cache and time.monotonic() - self.cache[0] < self.cache_seconds:
@@ -285,7 +311,7 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
     def download(request: DownloadRequest) -> dict[str, str]:
         try:
             list(state.source.list_notebooks())
-            selected = state.resolve_artifacts(request.notebook_id, request.artifact_ids)
+            selected = state.resolve_artifacts(request.notebook_id, request.artifact_ids, request.artifacts)
         except Exception as exc:
             if isinstance(exc, SessionExpiredError) or _session_expired(exc):
                 raise HTTPException(503, "SESSION_EXPIRED") from exc
@@ -351,6 +377,14 @@ def _run_job(state: ServerState, job: Job) -> None:
         job.failures = [{"id": i, "type": t, "cause": c} for i, t, c in engine.stats.failures]
         job.state = "failed" if failures else "completed"
         job.error = "Des artefacts n'ont pas pu être téléchargés." if failures else None
+
+
+def _artifact_from_shown(notebook_id: str, shown: ShownArtifact) -> Artifact:
+    kind = str(shown.type or "unknown").replace("_", "-")
+    title = str(shown.title or "Artefact")
+    extension, fmt = _DEFAULTS.get(kind, ("bin", "application/octet-stream"))
+    return Artifact(str(shown.id), notebook_id, kind, title, None, None,
+                    [ArtifactFile(f"{title}.{extension}", fmt, 0, "")])
 
 
 def _artifact_type(item: Any) -> str:

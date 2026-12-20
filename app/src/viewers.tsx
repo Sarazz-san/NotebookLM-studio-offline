@@ -321,48 +321,137 @@ function FlashcardView({ data, artifactId }: { data: unknown; artifactId: string
   );
 }
 
+function looksLikeMindMap(input: unknown): boolean {
+  if (!input || typeof input !== "object") return false;
+  const record = input as Record<string, unknown>;
+  return Array.isArray(record.children) || Array.isArray(record.nodes) || Boolean(record.mind_map);
+}
+
+function collectBranchIds(node: MindNodeData, path: string, depth: number, open: Set<string>) {
+  if (node.children?.length && depth < 1) open.add(path);
+  node.children?.forEach((child, index) => collectBranchIds(child, `${path}.${index}`, depth + 1, open));
+}
+
+function allBranchIds(node: MindNodeData, path: string, ids: string[]) {
+  if (node.children?.length) ids.push(path);
+  node.children?.forEach((child, index) => allBranchIds(child, `${path}.${index}`, ids));
+}
+
 function MindMapStage({ root }: { root: MindNodeData }) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState<"tree" | "diagram">("tree");
+  const [open, setOpen] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    collectBranchIds(root, "0", 0, initial);
+    return initial;
+  });
+  const [diagramOpen, setDiagramOpen] = useState<Set<string>>(() => {
+    const ids: string[] = [];
+    allBranchIds(root, "0", ids);
+    return new Set(ids);
+  });
+  const [font, setFont] = useState(16);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 24, y: 24 });
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const visible = mode === "diagram" ? diagramOpen : open;
+  const collapsed = collapsedFromOpen(root, visible);
   const placed = layoutMindMap(root, collapsed);
-  const width = Math.max(640, ...placed.nodes.map((node) => node.x + node.width + 40));
-  const height = Math.max(360, ...placed.nodes.map((node) => node.y + 48));
+  const width = Math.max(640, ...placed.nodes.map((node) => node.x + node.width + 48));
+  const height = Math.max(360, ...placed.nodes.map((node) => node.y + 64));
+  const toggleSet = (setter: typeof setOpen, id: string) => setter((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const zoomBy = (delta: number) => setScale((value) => Math.min(32, Math.max(0.2, value + delta)));
+  useEffect(() => {
+    const element = stage.current;
+    if (!element || mode !== "diagram") return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setScale((value) => Math.min(32, Math.max(0.2, value + (event.deltaY < 0 ? 0.2 : -0.2))));
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [mode]);
   return (
     <div className="mind-stage-wrap">
       <div className="stage-toolbar">
-        <button type="button" onClick={() => setScale((value) => Math.min(2.5, value + 0.15))}>Zoom +</button>
-        <button type="button" onClick={() => setScale((value) => Math.max(0.4, value - 0.15))}>Zoom −</button>
-        <button type="button" onClick={() => { setScale(1); setOffset({ x: 24, y: 24 }); setCollapsed(new Set()); }}>Recentrer</button>
+        <button type="button" aria-pressed={mode === "tree"} onClick={() => setMode("tree")}>Arbre</button>
+        <button type="button" aria-pressed={mode === "diagram"} onClick={() => setMode("diagram")}>Diagramme</button>
+        <button type="button" onClick={() => { const ids: string[] = []; allBranchIds(root, "0", ids); setOpen(new Set(ids)); setDiagramOpen(new Set(ids)); }}>Tout déplier</button>
+        <button type="button" onClick={() => { setOpen(new Set()); setDiagramOpen(new Set()); }}>Tout replier</button>
+        {mode === "tree" ? (
+          <>
+            <button type="button" onClick={() => setFont((value) => Math.min(36, value + 2))}>Texte +</button>
+            <button type="button" onClick={() => setFont((value) => Math.max(12, value - 2))}>Texte −</button>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={() => zoomBy(0.25)}>Zoom +</button>
+            <button type="button" onClick={() => zoomBy(-0.25)}>Zoom −</button>
+            <button type="button" onClick={() => { setScale(1); setOffset({ x: 24, y: 24 }); }}>Recentrer</button>
+          </>
+        )}
       </div>
-      <svg
-        className="mind-stage"
-        viewBox={`0 0 ${width} ${height}`}
-        onWheel={(event) => { event.preventDefault(); setScale((value) => Math.min(2.5, Math.max(0.4, value + (event.deltaY < 0 ? 0.1 : -0.1)))); }}
-        onPointerDown={(event) => { drag.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y }; event.currentTarget.setPointerCapture(event.pointerId); }}
-        onPointerMove={(event) => { if (drag.current) setOffset({ x: drag.current.ox + event.clientX - drag.current.x, y: drag.current.oy + event.clientY - drag.current.y }); }}
-        onPointerUp={() => { drag.current = null; }}
-      >
-        <g transform={`translate(${offset.x} ${offset.y}) scale(${scale})`}>
-          {placed.edges.map((edge) => <path key={edge.id} d={edge.d} className="mind-edge" />)}
-          {placed.nodes.map((node) => (
-            <g key={node.id} transform={`translate(${node.x} ${node.y})`} onClick={() => {
-              if (!node.hasChildren) return;
-              setCollapsed((current) => {
-                const next = new Set(current);
-                if (next.has(node.id)) next.delete(node.id); else next.add(node.id);
-                return next;
-              });
-            }}>
-              <rect width={node.width} height={36} rx={10} className={node.depth === 0 ? "mind-root" : "mind-node"} />
-              <text x={12} y={23}>{node.name}</text>
-            </g>
-          ))}
-        </g>
-      </svg>
-      <p className="viewer-hint">Glissez pour déplacer, molette pour zoomer, cliquez un nœud pour le replier.</p>
+      {mode === "tree" ? (
+        <div className="mind-tree-stage" style={{ fontSize: font }}>
+          <ul className="mind-tree">
+            <MindBranch node={root} path="0" open={open} onToggle={(id) => toggleSet(setOpen, id)} />
+          </ul>
+        </div>
+      ) : (
+        <div
+          ref={stage}
+          className="mind-stage"
+          onPointerDown={(event) => { drag.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y }; event.currentTarget.setPointerCapture(event.pointerId); }}
+          onPointerMove={(event) => { if (drag.current) setOffset({ x: drag.current.ox + event.clientX - drag.current.x, y: drag.current.oy + event.clientY - drag.current.y }); }}
+          onPointerUp={() => { drag.current = null; }}
+        >
+          <svg width={width * scale} height={height * scale} viewBox={`0 0 ${width} ${height}`} style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
+            {placed.edges.map((edge) => <path key={edge.id} d={edge.d} className="mind-edge" />)}
+            {placed.nodes.map((node) => (
+              <g key={node.id} transform={`translate(${node.x} ${node.y})`} onClick={() => { if (node.hasChildren) toggleSet(setDiagramOpen, node.id); }}>
+                <rect width={node.width} height={44} rx={10} className={node.depth === 0 ? "mind-root" : "mind-node"} />
+                <text x={12} y={28}>{node.hasChildren ? `${diagramOpen.has(node.id) ? "▾" : "▸"} ` : ""}{node.name}</text>
+              </g>
+            ))}
+          </svg>
+        </div>
+      )}
+      <p className="viewer-hint">{mode === "tree" ? "Ouvrez ou fermez chaque branche. Tout déplier affiche l’arbre entier." : "Glissez pour déplacer, molette pour zoomer, cliquez un nœud pour le déplier ou le replier."}</p>
     </div>
+  );
+}
+
+function collapsedFromOpen(root: MindNodeData, open: Set<string>): Set<string> {
+  const collapsed = new Set<string>();
+  const walk = (node: MindNodeData, path: string) => {
+    if (node.children?.length && !open.has(path)) collapsed.add(path);
+    node.children?.forEach((child, index) => walk(child, `${path}.${index}`));
+  };
+  walk(root, "0");
+  return collapsed;
+}
+
+function MindBranch({ node, path, open, onToggle }: { node: MindNodeData; path: string; open: Set<string>; onToggle: (id: string) => void }) {
+  const hasChildren = Boolean(node.children?.length);
+  const expanded = open.has(path);
+  return (
+    <li>
+      <div className="mind-row">
+        {hasChildren
+          ? <button type="button" className="mind-toggle" aria-expanded={expanded} aria-label={expanded ? `Replier ${node.name}` : `Déplier ${node.name}`} onClick={() => onToggle(path)}>{expanded ? "▾" : "▸"}</button>
+          : <span className="mind-toggle mind-leaf" aria-hidden="true">•</span>}
+        <span>{node.name}</span>
+      </div>
+      {hasChildren && expanded && (
+        <ul>
+          {node.children?.map((child, index) => <MindBranch key={`${path}.${index}`} node={child} path={`${path}.${index}`} open={open} onToggle={onToggle} />)}
+        </ul>
+      )}
+    </li>
   );
 }
 
@@ -372,7 +461,7 @@ function layoutMindMap(root: MindNodeData, collapsed: Set<string>) {
   const walk = (node: MindNodeData, depth: number, path: string, top: number): number => {
     const id = path;
     const children = collapsed.has(id) ? [] : node.children ?? [];
-    const width = Math.min(260, Math.max(120, node.name.length * 8 + 28));
+    const width = Math.min(420, Math.max(140, node.name.length * 8 + 36));
     let cursor = top;
     const childCenters: number[] = [];
     for (const [index, child] of children.entries()) {
@@ -426,7 +515,7 @@ function FileViewer({ url, path, mime, title, artifactId }: { url: string; path:
     try {
       const data = JSON.parse(text) as unknown;
       const mind = parseMindMap(data);
-      if (mind?.children?.length) return <MindMapStage root={mind} />;
+      if (mind && (mind.children?.length || looksLikeMindMap(data))) return <MindMapStage root={mind} />;
       if (parseQuiz(data).length) return <QuizView data={data} />;
       if (parseFlashcards(data).length) return <FlashcardView data={data} artifactId={artifactId} />;
       return <pre className="text-viewer">{JSON.stringify(data, null, 2)}</pre>;

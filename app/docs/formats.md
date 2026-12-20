@@ -41,7 +41,7 @@ Arbre `{ "name": "Racine", "children": [ … ] }`.
 - tableau : CSV, en-tête fixe et filtre
 - slides : PDF en scène de présentation, clavier et plein écran
 - infographie et carte : image avec zoom et déplacement
-- mind map : diagramme déplaçable, zoom et nœuds repliables
+- mind map : arbre dépliable branche par branche, et diagramme avec zoom libre
 - quiz : une question à la fois, indice, puis score
 - flashcards : recto/verso, mélange, cartes à revoir
 - audio et vidéo : lecture avec vitesse

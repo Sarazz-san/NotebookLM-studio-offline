@@ -101,10 +101,70 @@ export function parseQuiz(input: unknown): QuizQuestion[] {
 export interface MindNode { name: string; children?: MindNode[]; }
 
 export function parseMindMap(input: unknown): MindNode | null {
+  if (typeof input === "string") {
+    try { return parseMindMap(JSON.parse(input) as unknown); } catch { return null; }
+  }
+  if (Array.isArray(input)) {
+    const children = input.map(parseMindMap).filter((node): node is MindNode => node !== null);
+    return children.length ? { name: "Racine", children } : null;
+  }
   const record = asRecord(input);
   if (!record) return null;
-  if (record.mind_map) return parseMindMap(record.mind_map);
-  const name = String(record.name ?? record.title ?? record.label ?? "Racine");
-  const children = Array.isArray(record.children) ? record.children.map(parseMindMap).filter((node): node is MindNode => node !== null) : [];
-  return { name, ...(children.length ? { children } : {}) };
+  for (const key of ["mind_map", "tree", "root", "data"]) {
+    if (record[key] && record[key] !== input) {
+      const nested = parseMindMap(record[key]);
+      if (nested && (nested.children?.length || nested.name !== "Racine")) return nested;
+    }
+  }
+  const rawChildren = childList(record);
+  if (rawChildren && isFlatForest(rawChildren)) return forestFromFlat(record, rawChildren);
+  const name = nodeName(record);
+  const children = (rawChildren ?? []).map(parseMindMap).filter((node): node is MindNode => node !== null);
+  if (!name && !children.length) return null;
+  return { name: name || "Racine", ...(children.length ? { children } : {}) };
+}
+
+function childList(record: Record<string, unknown>): unknown[] | null {
+  if (Array.isArray(record.children)) return record.children;
+  if (Array.isArray(record.nodes)) return record.nodes;
+  return null;
+}
+
+function nodeName(record: Record<string, unknown>): string {
+  const value = record.name ?? record.title ?? record.label ?? record.text;
+  return value == null ? "" : String(value);
+}
+
+function isFlatForest(nodes: unknown[]): boolean {
+  return nodes.some((item) => {
+    const record = asRecord(item);
+    if (!record) return false;
+    const parent = record.parent ?? record.parentId ?? record.parent_id;
+    return parent != null && parent !== "" && !Array.isArray(record.children) && !Array.isArray(record.nodes);
+  });
+}
+
+function forestFromFlat(root: Record<string, unknown>, nodes: unknown[]): MindNode | null {
+  const items = nodes.map(asRecord).filter((item): item is Record<string, unknown> => item !== null);
+  if (!items.length) return null;
+  const byId = new Map<string, MindNode>();
+  const parents = new Map<string, string>();
+  items.forEach((item, index) => {
+    const id = String(item.id ?? item.key ?? index);
+    byId.set(id, { name: nodeName(item) || "Nœud" });
+    const parent = item.parent ?? item.parentId ?? item.parent_id;
+    if (parent != null && parent !== "") parents.set(id, String(parent));
+  });
+  const roots: MindNode[] = [];
+  for (const [id, node] of byId) {
+    const parent = parents.get(id);
+    const host = parent ? byId.get(parent) : undefined;
+    if (!host) {
+      roots.push(node);
+      continue;
+    }
+    host.children = [...(host.children ?? []), node];
+  }
+  if (roots.length === 1 && !nodeName(root)) return roots[0];
+  return { name: nodeName(root) || "Racine", children: roots };
 }

@@ -26,6 +26,19 @@ describe("parseurs", () => {
     expect(parseMindMap({ title: "Root", children: [{ name: "Child" }] })?.children?.[0].name).toBe("Child");
   });
 
+  it("parse une mind map nodes, y compris une liste plate", () => {
+    expect(parseMindMap({ name: "Root", nodes: [{ name: "Branche", nodes: [{ label: "Feuille" }] }] })?.children?.[0].children?.[0].name).toBe("Feuille");
+    const flat = parseMindMap({
+      name: "Carte",
+      nodes: [
+        { id: "a", name: "Racine réelle" },
+        { id: "b", name: "Enfant", parent: "a" },
+      ],
+    });
+    expect(flat?.children?.[0].name).toBe("Racine réelle");
+    expect(flat?.children?.[0].children?.[0].name).toBe("Enfant");
+  });
+
   it("rend le markdown et retire le HTML actif", () => {
     const html = renderMarkdown("# Titre\n\n<script>alert(1)</script>\n\n**gras**");
     expect(html).toContain("<h1>Titre</h1>");

@@ -178,6 +178,37 @@ def test_download_uses_the_listing_already_shown(tmp_path):
     assert saved[0]["state"] == "downloaded"
 
 
+def test_download_uses_artifacts_named_by_the_page(tmp_path):
+    class Empty(FakeAdapter):
+        def list_artifacts(self, notebook_id, artifact_type=None):
+            return []
+
+    source = Empty()
+    client = TestClient(create_app(source, tmp_path, delay=0, retries=0))
+    missing = client.post("/api/artifacts/download", json={
+        "notebook_id": source.notebook.id, "artifact_ids": ["a-1"],
+    })
+    assert missing.status_code == 404
+    response = client.post("/api/artifacts/download", json={
+        "notebook_id": source.notebook.id,
+        "artifact_ids": ["a-1"],
+        "artifacts": [{"id": "a-1", "type": "report", "title": "Report"}],
+    })
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    for _ in range(50):
+        if job["state"] in {"completed", "failed"}:
+            break
+        time.sleep(0.02)
+        job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["state"] == "completed"
+    assert job["downloaded"] == 1
+    saved = client.get("/api/manifest").json()
+    assert saved["artifacts"][0]["id"] == "a-1"
+    assert saved["artifacts"][0]["type"] == "report"
+
+
 def test_server_requires_confirmation_for_heavy_artifacts(tmp_path):
     source = FakeAdapter()
     audio = Artifact("audio-1", source.notebook.id, "audio", "Audio", None, "v1",

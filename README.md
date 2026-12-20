@@ -25,7 +25,7 @@ Sous Windows, activez l’environnement avec `.venv\Scripts\Activate.ps1`, puis 
 ./start.sh
 ```
 
-Le serveur écoute uniquement sur `http://127.0.0.1:8765`.
+Le serveur écoute uniquement sur `http://127.0.0.1:8765`. Relancer `./start.sh` ou `.\start.ps1` arrête l’ancien serveur Studio Offline et reconstruit l’interface si les sources ont changé.
 
 1. Connectez le compte NotebookLM. Une fenêtre Chrome, Chromium ou Edge s’ouvre pour la connexion Google.
 2. Le catalogue reprend les notebooks renvoyés par NotebookLM, y compris ceux qui n’ont encore aucun fichier local.

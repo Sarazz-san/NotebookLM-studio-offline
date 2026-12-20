@@ -117,7 +117,11 @@ export function App() {
     const heavy = ids.some((id) => ["audio", "video"].includes(artifacts.find((artifact) => artifact.id === id)?.type ?? ""));
     if (heavy && !window.confirm("Ce téléchargement contient de l’audio ou de la vidéo. Continuer ?")) return;
     try {
-      const response = await api.download(selected.id, ids, heavy);
+      const chosen = ids.flatMap((id) => {
+        const artifact = artifacts.find((item) => item.id === id);
+        return artifact ? [artifact] : [];
+      });
+      const response = await api.download(selected.id, chosen, heavy);
       setJob({ downloaded: 0, total: ids.length });
       if (poll.current) window.clearInterval(poll.current);
       poll.current = window.setInterval(async () => {

@@ -32,11 +32,20 @@
 .table-wrap { max-height: 68vh; }
 .table-wrap th { position: sticky; top: 0; background: #101722; }
 .quiz.study label { display: flex; gap: 8px; align-items: center; }
-.mind-stage { width: 100%; height: 68vh; border-radius: 12px; background: #080b12; touch-action: none; cursor: grab; }
+.mind-stage { width: 100%; height: 68vh; overflow: auto; border-radius: 12px; background: #080b12; touch-action: none; cursor: grab; }
+.mind-stage svg { display: block; }
 .mind-edge { fill: none; stroke: #6d82b5; stroke-width: 1.5; }
 .mind-node { fill: #182442; stroke: #3c4d73; }
 .mind-root { fill: #243868; stroke: #b8c8ff; }
-.mind-stage text { fill: #e6ebf7; font-size: 13px; }
+.mind-stage text { fill: #e6ebf7; font-size: 14px; }
+.mind-tree-stage { max-height: 68vh; overflow: auto; padding: 8px 4px 16px; border-radius: 12px; background: #080b12; }
+.mind-tree-stage .mind-tree, .mind-tree-stage .mind-tree ul { margin: 0; padding-left: 22px; list-style: none; }
+.mind-tree-stage .mind-tree { padding-left: 4px; }
+.mind-tree-stage .mind-tree li { margin: 6px 0; }
+.mind-tree-stage .mind-tree li::before { content: none; }
+.mind-row { display: flex; align-items: flex-start; gap: 8px; color: #e6ebf7; line-height: 1.4; }
+.mind-toggle { flex: 0 0 auto; width: 28px; height: 28px; border: 1px solid #29344a; border-radius: 8px; color: #dce5f8; background: #182442; padding: 0; }
+.mind-leaf { display: grid; place-items: center; border-color: transparent; background: transparent; color: #8c9bb4; }
 :root { font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #f2f5fb; background: #080b12; color-scheme: dark; font-synthesis: none; }
 * { box-sizing: border-box; } body { margin: 0; min-width: 320px; min-height: 100vh; background: radial-gradient(circle at 8% -10%, #27375c 0, transparent 34rem), #080b12; } button, input { font: inherit; } button { cursor: pointer; }
 main { width: min(1220px, 100%); margin: auto; padding: 28px clamp(16px, 4vw, 52px) 80px; } .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .brand { display: flex; align-items: center; gap: 12px; } .brand-mark { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 13px; color: #0b1018; background: #b8c8ff; font-size: 22px; } .brand strong { display: block; font-size: 16px; letter-spacing: -.02em; } .eyebrow { display: block; color: #8c9bb4; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
