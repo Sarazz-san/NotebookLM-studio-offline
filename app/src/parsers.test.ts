@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseCsv, parseFlashcards, parseMindMap, parseQuiz } from "./parsers";
 import { renderMarkdown } from "./markdown";
+import { sniffBytes } from "./sniff";
 
 describe("parseurs", () => {
   it("parse un CSV avec virgules citées", () => {
@@ -30,5 +31,16 @@ describe("parseurs", () => {
     expect(html).toContain("<h1>Titre</h1>");
     expect(html).toContain("<strong>gras</strong>");
     expect(html).not.toContain("script");
+  });
+
+  it("garde une image de rapport et retire une source active", () => {
+    const html = renderMarkdown("![schéma](https://example.test/schema.png)\n\n![x](javascript:alert(1))");
+    expect(html).toContain("https://example.test/schema.png");
+    expect(html).not.toContain("javascript:");
+  });
+
+  it("reconnaît un PDF et une image même sans extension utile", () => {
+    expect(sniffBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46]), "export.bin")).toBe("pdf");
+    expect(sniffBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]), "carte.bin")).toBe("image");
   });
 });

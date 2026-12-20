@@ -23,7 +23,7 @@ uv run studio-sync --help
 
 ## Authentification
 
-La connexion se lance depuis le bouton « Se connecter à NotebookLM ». L’application ouvre Chrome, Chromium ou Edge. Le navigateur se choisit avec `STUDIO_SYNC_LOGIN_BROWSER` (`chrome`, `chromium` ou `msedge`).
+La connexion se lance depuis le bouton « Se connecter à NotebookLM ». L’application ouvre Chrome, Chromium ou Edge, puis vérifie que la session permet de lire les notebooks. Sans `STUDIO_SYNC_LOGIN_BROWSER`, le premier navigateur installé parmi chrome, chromium et msedge est utilisé.
 
 Sans configuration, `notebooklm-py` utilise `~/.notebooklm/profiles/default/storage_state.json`. `STUDIO_SYNC_SESSION` accepte un autre fichier ; un chemin relatif part de la racine du projet. `STUDIO_SYNC_PROFILE` remplace le profil `default`.
 

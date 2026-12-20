@@ -117,6 +117,24 @@ def test_provider_error_is_not_reported_as_expired_session(tmp_path):
     assert "SESSION_EXPIRED" not in response.text
 
 
+def test_one_unreadable_notebook_does_not_hide_the_others(tmp_path):
+    class Partial(FakeAdapter):
+        def list_notebooks(self):
+            return [self.notebook, Notebook("nb-2", "Second", "")]
+
+        def list_artifacts(self, notebook_id, artifact_type=None):
+            if notebook_id == "nb-2":
+                raise OSError("listing failed")
+            return super().list_artifacts(notebook_id, artifact_type)
+
+    from studio_sync.models import Notebook
+    client = TestClient(create_app(Partial(), tmp_path, delay=0))
+    response = client.get("/api/notebooks")
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()} == {"nb-123", "nb-2"}
+    assert response.headers["X-Studio-Catalog-Complete"] == "false"
+
+
 def test_server_requires_confirmation_for_heavy_artifacts(tmp_path):
     source = FakeAdapter()
     audio = Artifact("audio-1", source.notebook.id, "audio", "Audio", None, "v1",

@@ -8,7 +8,7 @@ export class ApiError extends Error {
 
 export type CatalogSource = "remote" | "local";
 
-async function request<T>(url: string, init?: RequestInit): Promise<{ data: T; source: CatalogSource }> {
+async function request<T>(url: string, init?: RequestInit): Promise<{ data: T; source: CatalogSource; complete: boolean }> {
   const response = await fetch(url, init);
   if (!response.ok) {
     const body = await response.json().catch(() => ({} as { detail?: string }));
@@ -16,7 +16,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<{ data: T; s
     throw new ApiError(response.status, detail);
   }
   const source = response.headers.get("X-Studio-Catalog") === "local" ? "local" : "remote";
-  return { data: await response.json() as T, source };
+  const complete = response.headers.get("X-Studio-Catalog-Complete") !== "false";
+  return { data: await response.json() as T, source, complete };
 }
 
 export const api = {

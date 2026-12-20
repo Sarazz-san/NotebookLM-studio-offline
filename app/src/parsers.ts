@@ -63,7 +63,7 @@ export function parseFlashcards(input: unknown): Card[] {
   return [];
 }
 
-export interface QuizQuestion { question: string; options: string[]; answer?: string; hint?: string; }
+export interface QuizQuestion { question: string; options: string[]; answer?: string; hint?: string; explanation?: string; }
 
 function quizFrom(item: unknown): QuizQuestion | null {
   const record = asRecord(item);
@@ -77,7 +77,14 @@ function quizFrom(item: unknown): QuizQuestion | null {
   const correct = rawOptions.map(asRecord).find((option) => option?.isCorrect === true);
   const answer = correct ? String(correct.text ?? correct.label ?? "") : String(record.answer ?? "");
   if (!question && !options.length) return null;
-  return { question, options, answer: answer || undefined, hint: record.hint ? String(record.hint) : undefined };
+  const explanation = record.explanation ?? record.rationale ?? record.feedback;
+  return {
+    question,
+    options,
+    answer: answer || undefined,
+    hint: record.hint ? String(record.hint) : undefined,
+    explanation: explanation ? String(explanation) : undefined,
+  };
 }
 
 export function parseQuiz(input: unknown): QuizQuestion[] {

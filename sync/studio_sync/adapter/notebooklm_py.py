@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -10,9 +11,43 @@ from typing import Any, Awaitable, Callable
 from ..models import Artifact, ArtifactFile, Notebook
 from .base import ArtifactDownloadError, StudioSource
 
-_TYPE_ALIASES = {"slide_deck": "slide-deck", "slide-deck": "slide-deck", "mind_map": "mind-map", "mind-map": "mind-map", "data_table": "data-table", "data-table": "data-table"}
-_DEFAULTS = {"audio": ("m4a", "audio/mp4"), "video": ("mp4", "video/mp4"), "slide-deck": ("pdf", "application/pdf"), "infographic": ("png", "image/png"), "mind-map": ("json", "application/json"), "quiz": ("json", "application/json"), "flashcards": ("json", "application/json"), "data-table": ("csv", "text/csv"), "report": ("md", "text/markdown")}
-_DOWNLOAD_METHODS = {"audio": "download_audio", "video": "download_video", "slide-deck": "download_slide_deck", "infographic": "download_infographic", "mind-map": "download_mind_map", "quiz": "download_quiz", "flashcards": "download_flashcards", "data-table": "download_data_table", "report": "download_report"}
+_TYPE_ALIASES = {
+    "slide_deck": "slide-deck", "slide-deck": "slide-deck",
+    "mind_map": "mind-map", "mind-map": "mind-map",
+    "data_table": "data-table", "data-table": "data-table",
+    "fantasy_map": "fantasy-map", "fantasy-map": "fantasy-map",
+}
+_DEFAULTS = {
+    "audio": ("m4a", "audio/mp4"),
+    "video": ("mp4", "video/mp4"),
+    "slide-deck": ("pdf", "application/pdf"),
+    "infographic": ("png", "image/png"),
+    "fantasy-map": ("png", "image/png"),
+    "mind-map": ("json", "application/json"),
+    "quiz": ("json", "application/json"),
+    "flashcards": ("json", "application/json"),
+    "data-table": ("csv", "text/csv"),
+    "report": ("md", "text/markdown"),
+    "file": ("bin", "application/octet-stream"),
+    "unknown": ("bin", "application/octet-stream"),
+}
+_DOWNLOAD_METHODS = {
+    "audio": "download_audio",
+    "video": "download_video",
+    "slide-deck": "download_slide_deck",
+    "infographic": "download_infographic",
+    "mind-map": "download_mind_map",
+    "quiz": "download_quiz",
+    "flashcards": "download_flashcards",
+    "data-table": "download_data_table",
+    "report": "download_report",
+}
+_LOGIN_BROWSERS = {"chromium", "chrome", "msedge"}
+_BROWSER_BINARIES = {
+    "chrome": ("google-chrome", "google-chrome-stable", "chrome"),
+    "chromium": ("chromium", "chromium-browser"),
+    "msedge": ("msedge", "microsoft-edge", "microsoft-edge-stable"),
+}
 
 
 class NotebookLMPyAdapter(StudioSource):
@@ -24,6 +59,8 @@ class NotebookLMPyAdapter(StudioSource):
         # Keep the library's native profile layout.  A custom profile remains
         # available for installations that explicitly select one.
         self._profile = profile or os.environ.get("STUDIO_SYNC_PROFILE") or "default"
+        self.last_listing_complete = True
+        self.incomplete_notebooks: list[str] = []
 
     def _run(self, operation: Callable[[], Awaitable[Any]]) -> Any:
         return asyncio.run(operation())
@@ -59,19 +96,15 @@ class NotebookLMPyAdapter(StudioSource):
         if storage:
             storage.parent.mkdir(parents=True, exist_ok=True)
             command.extend(["--storage", str(storage)])
-        # Use a browser installed on the machine rather than bundled Chromium.
-        # The browser can be overridden for another desktop environment.
-        browser = os.environ.get("STUDIO_SYNC_LOGIN_BROWSER")
-        if not browser:
-            browser = "msedge" if os.name == "nt" else "chrome"
-        if browser not in {"chromium", "chrome", "msedge"}:
-            raise RuntimeError(
-                "Navigateur de connexion non pris en charge : "
-                f"{browser}. Utilisez chromium, chrome ou msedge via STUDIO_SYNC_LOGIN_BROWSER."
-            )
+        browser = _login_browser()
         command.extend(["login", "--browser", browser])
         try:
-            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(command, check=True, capture_output=True, text=True, timeout=330)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                "La connexion NotebookLM a dépassé le délai. Terminez la connexion Google "
+                "dans la fenêtre du navigateur, puis réessayez."
+            ) from exc
         except subprocess.CalledProcessError as exc:
             details = (exc.stderr or exc.stdout or "").strip()
             if details:
@@ -82,6 +115,13 @@ class NotebookLMPyAdapter(StudioSource):
                 "`pip install -e \".\\sync[browser]\"`. Aucun Chromium bundled n'est requis ; "
                 "le navigateur système est sélectionné via STUDIO_SYNC_LOGIN_BROWSER."
                 + (f"\nDétail : {details}" if details else "")
+            ) from exc
+        try:
+            self.list_notebooks()
+        except Exception as exc:
+            raise RuntimeError(
+                "La fenêtre de connexion s'est fermée, mais la session NotebookLM n'est pas utilisable. "
+                "Reconnectez-vous et attendez la fin de l'identification Google."
             ) from exc
 
     def logout(self) -> None:
@@ -97,7 +137,14 @@ class NotebookLMPyAdapter(StudioSource):
 
     def list_artifacts(self, notebook_id: str, artifact_type: str | None = None) -> list[Artifact]:
         async def operation(client: Any) -> Any:
+            listing = getattr(client.artifacts, "list_with_status", None)
+            if callable(listing):
+                result = await listing(notebook_id)
+                self.last_listing_complete = bool(getattr(result, "is_complete", True))
+                return list(getattr(result, "items", result))
+            self.last_listing_complete = True
             return await client.artifacts.list(notebook_id)
+
         result: list[Artifact] = []
         for row in self._call(operation):
             # notebooklm-py rows expose is_completed. Test doubles without that
@@ -116,16 +163,16 @@ class NotebookLMPyAdapter(StudioSource):
 
     def download_file(self, artifact: Artifact, file_index: int, destination: Path) -> None:
         method_name = _DOWNLOAD_METHODS.get(artifact.type)
-        if method_name is None:
-            raise ArtifactDownloadError(artifact.id, artifact.type, ValueError("unsupported artifact type"))
         output_format = Path(artifact.files[file_index].path).suffix.removeprefix(".")
 
         async def operation(client: Any) -> Any:
-            method = getattr(client.artifacts, method_name, None)
-            if method is None or not callable(method):
-                raise AttributeError(f"client.artifacts.{method_name} is unavailable")
-            kwargs = {"output_format": output_format} if artifact.type in {"slide-deck", "quiz", "flashcards"} else {}
-            return await method(artifact.notebook_id, str(destination), artifact.id, **kwargs)
+            if method_name:
+                method = getattr(client.artifacts, method_name, None)
+                if method is None or not callable(method):
+                    raise AttributeError(f"client.artifacts.{method_name} is unavailable")
+                kwargs = {"output_format": output_format} if artifact.type in {"slide-deck", "quiz", "flashcards"} else {}
+                return await method(artifact.notebook_id, str(destination), artifact.id, **kwargs)
+            return await _download_by_url(client, artifact, destination)
 
         try:
             result = self._call(operation)
@@ -139,8 +186,66 @@ class NotebookLMPyAdapter(StudioSource):
             raise ArtifactDownloadError(artifact.id, artifact.type, exc) from exc
 
 
+async def _download_by_url(client: Any, artifact: Artifact, destination: Path) -> str:
+    getter = getattr(client.artifacts, "get", None)
+    row = await getter(artifact.notebook_id, artifact.id) if callable(getter) else None
+    url = _artifact_url(row)
+    if not url:
+        raise ArtifactDownloadError(
+            artifact.id,
+            artifact.type,
+            ValueError(
+                "NotebookLM a listé cet artefact, mais n'a fourni aucun fichier téléchargeable pour ce type."
+            ),
+        )
+    downloader = getattr(client.artifacts, "_download_url", None) or getattr(client.artifacts, "_download_to_path", None)
+    if not callable(downloader):
+        raise ArtifactDownloadError(
+            artifact.id,
+            artifact.type,
+            ValueError("Le client NotebookLM ne peut pas transférer ce fichier."),
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    return await downloader(url, str(destination))
+
+
+def _artifact_url(row: Any) -> str | None:
+    if row is None:
+        return None
+    direct = getattr(row, "url", None)
+    if isinstance(direct, str) and direct.startswith(("http://", "https://")):
+        return direct
+    for media in getattr(row, "media_urls", ()) or ():
+        url = getattr(media, "url", None)
+        if isinstance(url, str) and url.startswith(("http://", "https://")):
+            return url
+    for collection in (getattr(row, "infographics", ()) or (), getattr(row, "slides", ()) or ()):
+        for item in collection:
+            url = getattr(item, "image_url", None)
+            if isinstance(url, str) and url.startswith(("http://", "https://")):
+                return url
+    return None
+
+
+def _login_browser() -> str:
+    configured = os.environ.get("STUDIO_SYNC_LOGIN_BROWSER")
+    if configured:
+        if configured not in _LOGIN_BROWSERS:
+            raise RuntimeError(
+                "Navigateur de connexion non pris en charge : "
+                f"{configured}. Utilisez chromium, chrome ou msedge via STUDIO_SYNC_LOGIN_BROWSER."
+            )
+        return configured
+    order = ("msedge", "chrome", "chromium") if os.name == "nt" else ("chrome", "chromium", "msedge")
+    for name in order:
+        if any(shutil.which(binary) for binary in _BROWSER_BINARIES[name]):
+            return name
+    return "msedge" if os.name == "nt" else "chrome"
+
+
 def _normalise_type(value: Any) -> str:
-    return _TYPE_ALIASES.get(str(getattr(value, "value", value)), str(getattr(value, "value", value)))
+    raw = str(getattr(value, "value", value))
+    return _TYPE_ALIASES.get(raw, raw)
 
 
 def _iso(value: Any) -> str | None:

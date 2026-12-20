@@ -43,6 +43,7 @@ function AuthPanel({ authenticated, onChange }: { authenticated: boolean | null;
       {authenticated
         ? <button className="refresh" onClick={() => void logout()} disabled={busy}>Se déconnecter</button>
         : <button className="refresh" onClick={() => void login()} disabled={busy}>{busy ? "Connexion…" : "Se connecter à NotebookLM"}</button>}
+      {!authenticated && <span className="auth-hint">Une fenêtre Chrome, Chromium ou Edge s’ouvre pour la connexion Google.</span>}
     </div>
   );
 }
@@ -59,6 +60,7 @@ export function App() {
   const [job, setJob] = useState<{ downloaded: number; total: number } | null>(null);
   const [catalog, setCatalog] = useState<CatalogSource>("remote");
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [catalogComplete, setCatalogComplete] = useState(true);
   const poll = useRef<number | null>(null);
 
   const load = async () => {
@@ -68,6 +70,7 @@ export function App() {
       const result = await api.notebooks(true);
       setNotebooks(result.data);
       setCatalog(result.source);
+      setCatalogComplete(result.complete);
     } catch (reason) {
       setError(messageFor(reason));
     } finally {
@@ -92,9 +95,10 @@ export function App() {
     setChecked([]);
     setError("");
     try {
-      const result = await api.artifacts(notebook.id);
+      const result = await api.artifacts(notebook.id, true);
       setArtifacts(result.data);
       setCatalog(result.source);
+      setCatalogComplete(result.complete);
     } catch (reason) {
       setError(messageFor(reason));
     }
@@ -155,6 +159,7 @@ export function App() {
         </div>
       </header>
       {catalog === "local" && <div className="notice" role="status">Bibliothèque locale. Les fichiers déjà téléchargés restent lisibles sans session NotebookLM.</div>}
+      {!catalogComplete && <div className="notice" role="status">Certains notebooks ou artefacts n’ont pas pu être lus en entier. Actualisez pour réessayer ; les fichiers déjà téléchargés restent disponibles.</div>}
       {error && <div className="notice error" role="alert">{error}</div>}
       {!selected ? (
         <>
@@ -213,7 +218,7 @@ export function App() {
               ))}
             </section>
             {active && (
-              <aside className="viewer">
+              <aside className="viewer viewer-stage">
                 <div className="viewer-head">
                   <div><span className="eyebrow">LECTEUR</span><h2>{active.title}</h2></div>
                   <button onClick={() => setActive(null)}>Fermer</button>

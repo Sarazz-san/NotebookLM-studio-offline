@@ -15,6 +15,8 @@ def test_notebooklm_py_contract_matches_adapter_calls():
     assert "storage_path" not in storage_params
     assert set(inspect.signature(NotebooksAPI.list).parameters) == {"self"}
     assert "notebook_id" in inspect.signature(ArtifactsAPI.list).parameters
+    assert "notebook_id" in inspect.signature(ArtifactsAPI.list_with_status).parameters
+    assert "artifact_id" in inspect.signature(ArtifactsAPI.get).parameters
     for method_name in (
         "download_audio", "download_video", "download_slide_deck", "download_infographic",
         "download_mind_map", "download_quiz", "download_flashcards", "download_data_table",

@@ -61,6 +61,81 @@ def test_adapter_source_updated_falls_back_to_created_at():
     assert artifact.source_updated_at == created.isoformat()
 
 
+def test_adapter_maps_fantasy_map_and_file():
+    rows = [Row("fantasy_map", title="Carte"), Row("file", title="Export", artifact_id="f1")]
+    artifacts = NotebookLMPyAdapter(client=FakeClient(rows)).list_artifacts("nb")
+    assert [(item.type, item.files[0].path) for item in artifacts] == [
+        ("fantasy-map", "Carte.png"),
+        ("file", "Export.bin"),
+    ]
+
+
+def test_adapter_downloads_url_backed_artifact(tmp_path):
+    class UrlArtifacts(FakeArtifacts):
+        async def get(self, notebook_id, artifact_id):
+            return self.rows[0]
+
+        async def _download_url(self, url, output_path):
+            Path(output_path).write_bytes(b"file-bytes")
+            return output_path
+
+    row = Row("file", title="Export")
+    row.url = "https://example.test/export.bin"
+    adapter = NotebookLMPyAdapter(client=FakeClient([row]))
+    adapter._client.artifacts = UrlArtifacts([row])
+    artifact = adapter.list_artifacts("nb")[0]
+    destination = tmp_path / "export.bin"
+    adapter.download_file(artifact, 0, destination)
+    assert destination.read_bytes() == b"file-bytes"
+
+
+def test_adapter_explains_artifact_without_download_path():
+    row = Row("fantasy_map", title="Carte")
+    adapter = NotebookLMPyAdapter(client=FakeClient([row]))
+    artifact = adapter.list_artifacts("nb")[0]
+    with pytest.raises(ArtifactDownloadError) as error:
+        adapter.download_file(artifact, 0, Path("carte.png"))
+    assert "aucun fichier téléchargeable" in str(error.value)
+
+
+def test_adapter_records_incomplete_listing():
+    class Listing:
+        items = [Row("report")]
+        is_complete = False
+
+    class Artifacts(FakeArtifacts):
+        async def list_with_status(self, notebook_id):
+            return Listing()
+
+    client = FakeClient([])
+    client.artifacts = Artifacts([])
+    adapter = NotebookLMPyAdapter(client=client)
+    assert [item.id for item in adapter.list_artifacts("nb")] == ["a1"]
+    assert adapter.last_listing_complete is False
+
+
+def test_login_confirms_the_session(monkeypatch):
+    calls = {}
+
+    def succeed(command, **kwargs):
+        calls["command"] = command
+        calls["timeout"] = kwargs.get("timeout")
+
+    class Notebooks:
+        async def list(self):
+            calls["listed"] = True
+            return []
+
+    client = FakeClient([])
+    client.notebooks = Notebooks()
+    monkeypatch.setattr("studio_sync.adapter.notebooklm_py.subprocess.run", succeed)
+    monkeypatch.setenv("STUDIO_SYNC_LOGIN_BROWSER", "chrome")
+    NotebookLMPyAdapter(client=client).login()
+    assert calls["listed"] is True
+    assert calls["timeout"] == 330
+    assert calls["command"][-2:] == ["--browser", "chrome"]
+
+
 def test_adapter_wraps_non_downloadable_artifact():
     adapter = NotebookLMPyAdapter(client=FakeClient([Row("report")]))
     artifact = adapter.list_artifacts("nb")[0]

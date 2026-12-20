@@ -37,8 +37,12 @@ Arbre `{ "name": "Racine", "children": [ … ] }`.
 
 ## Autres types
 
-- rapport : Markdown
-- tableau : CSV
-- slides : PDF, toutes les pages
-- infographie : image
-- audio et vidéo : lecteurs natifs
+- rapport : Markdown, tableaux, citations et images dont l’adresse est conservée
+- tableau : CSV, en-tête fixe et filtre
+- slides : PDF en scène de présentation, clavier et plein écran
+- infographie et carte : image avec zoom et déplacement
+- mind map : diagramme déplaçable, zoom et nœuds repliables
+- quiz : une question à la fois, indice, puis score
+- flashcards : recto/verso, mélange, cartes à revoir
+- audio et vidéo : lecture avec vitesse
+- fichier ou type sans lecteur dédié : le contenu est reconnu (PDF, image, texte, JSON) ou proposé au téléchargement

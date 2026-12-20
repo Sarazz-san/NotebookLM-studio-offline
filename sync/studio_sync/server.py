@@ -53,21 +53,37 @@ class ServerState:
                  cache_seconds: int = 300) -> None:
         self.source, self.library = source, library
         self.delay, self.retries, self.cache_seconds = delay, retries, cache_seconds
-        self.cache: tuple[float, list[Any], dict[str, list[Any]]] | None = None
+        self.cache: tuple[float, list[Any], dict[str, list[Any]], tuple[str, ...]] | None = None
         self.jobs: dict[str, Job] = {}
         self.executor = ThreadPoolExecutor(max_workers=2)
+        self.incomplete_notebooks: tuple[str, ...] = ()
 
     def listings(self, refresh: bool = False) -> tuple[list[Any], dict[str, list[Any]]]:
         if not refresh and self.cache and time.monotonic() - self.cache[0] < self.cache_seconds:
+            self.incomplete_notebooks = self.cache[3]
             return self.cache[1], self.cache[2]
         try:
             notebooks = list(self.source.list_notebooks())
-            artifacts = {n.id: list(self.source.list_artifacts(n.id)) for n in notebooks}
         except Exception as exc:
             if _session_expired(exc):
                 raise SessionExpiredError from exc
             raise
-        self.cache = (time.monotonic(), notebooks, artifacts)
+        artifacts: dict[str, list[Any]] = {}
+        incomplete: list[str] = []
+        for notebook in notebooks:
+            try:
+                artifacts[notebook.id] = list(self.source.list_artifacts(notebook.id))
+            except Exception as exc:
+                if _session_expired(exc):
+                    raise SessionExpiredError from exc
+                # One unreadable notebook must not hide the rest of the account.
+                artifacts[notebook.id] = []
+                incomplete.append(notebook.id)
+                continue
+            if getattr(self.source, "last_listing_complete", True) is False:
+                incomplete.append(notebook.id)
+        self.incomplete_notebooks = tuple(incomplete)
+        self.cache = (time.monotonic(), notebooks, artifacts, self.incomplete_notebooks)
         return notebooks, artifacts
 
 
@@ -122,6 +138,8 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
                 return _local_notebooks(library)
             raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
         response.headers["X-Studio-Catalog"] = "remote"
+        if state.incomplete_notebooks:
+            response.headers["X-Studio-Catalog-Complete"] = "false"
         manifest = load_manifest(library / "manifest.json")
         downloaded = {a["id"] for a in manifest.get("artifacts", []) if _files_present(library, a)}
         result = []
@@ -152,6 +170,8 @@ def create_app(source: StudioSource, library: Path, *, delay: float = 1.0, retri
                 raise HTTPException(503, "SESSION_EXPIRED") from exc
             raise HTTPException(502, f"Catalogue NotebookLM indisponible : {exc}") from exc
         response.headers["X-Studio-Catalog"] = "remote"
+        if notebook_id in state.incomplete_notebooks:
+            response.headers["X-Studio-Catalog-Complete"] = "false"
         if not any(n.id == notebook_id for n in notebooks_rows):
             local = _local_artifacts(library, notebook_id)
             if local is None:
